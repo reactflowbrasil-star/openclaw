@@ -31,7 +31,6 @@ scenario:
     summary: Run with `pnpm openclaw qa suite --provider-mode live-frontier --cli-auth-mode api-key --model claude-cli/claude-sonnet-4-6 --alt-model claude-cli/claude-sonnet-4-6 --scenario claude-cli-provider-capabilities`.
     config:
       authMode: api-key
-      requiredProviderMode: live-frontier
       requiredProvider: claude-cli
       chatPrompt: "Claude CLI provider marker check. Reply exactly: CLAUDE-CLI-CHAT-OK"
       chatExpected: CLAUDE-CLI-CHAT-OK
@@ -86,8 +85,7 @@ flow:
         - call: runAgentPrompt
           args:
             - ref: env
-            - sessionKey:
-                expr: "`agent:qa:claude-cli-${config.authMode}-chat`"
+            - sessionKey: agent:qa:claude-cli-chat
               message:
                 expr: config.chatPrompt
               provider:
@@ -118,8 +116,7 @@ flow:
         - call: runAgentPrompt
           args:
             - ref: env
-            - sessionKey:
-                expr: "`agent:qa:claude-cli-${config.authMode}-image`"
+            - sessionKey: agent:qa:claude-cli-image
               message:
                 expr: config.imagePrompt
               provider:
@@ -169,7 +166,7 @@ flow:
           saveAs: mcpSessionKey
           args:
             - ref: env
-            - expr: "`Claude CLI MCP bridge ${config.authMode}`"
+            - Claude CLI MCP bridge
         - call: readEffectiveTools
           saveAs: mcpTools
           args:
@@ -234,8 +231,7 @@ flow:
         - call: runAgentPrompt
           args:
             - ref: env
-            - sessionKey:
-                expr: "`agent:qa:claude-cli-${config.authMode}-skill`"
+            - sessionKey: agent:qa:claude-cli-skill
               message:
                 expr: config.skillPrompt
               provider:

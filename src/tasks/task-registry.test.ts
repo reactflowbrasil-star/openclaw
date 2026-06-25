@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AcpSessionStoreEntry } from "../acp/runtime/session-meta.js";
 import { startAcpSpawnParentStreamRelay } from "../agents/acp-spawn-parent-stream.js";
-import { resetCronActiveJobs } from "../cron/active-jobs.js";
+import { resetCronActiveJobsForTests } from "../cron/active-jobs.js";
 import {
   emitAgentEvent,
   registerAgentRunContext,
@@ -29,10 +29,11 @@ import type { TaskFlowRecord } from "./task-flow-registry.types.js";
 import {
   cancelTaskById,
   createTaskRecord as createTaskRecordOrNull,
-  finalizeTaskRunByRunId,
+  findLatestTaskForOwnerKey,
   findLatestTaskForRelatedSessionKey,
   findTaskByRunId,
   getTaskById,
+  getTaskRegistrySummary,
   isParentFlowLinkError,
   listTasksForAgentId,
   listTasksForOwnerKey,
@@ -42,6 +43,7 @@ import {
   maybeDeliverTaskTerminalUpdate,
   markTaskRunningByRunId,
   markTaskTerminalById,
+  markTaskTerminalByRunId,
   recordTaskProgressByRunId,
   reloadTaskRegistryFromStore,
   resetTaskRegistryControlRuntimeForTests,
@@ -50,6 +52,8 @@ import {
   resolveTaskForLookupToken,
   setTaskRegistryControlRuntimeForTests,
   setTaskRegistryDeliveryRuntimeForTests,
+  setTaskProgressById,
+  setTaskTimingById,
   updateTaskNotifyPolicyById,
 } from "./task-registry.js";
 import {
@@ -63,11 +67,10 @@ import {
   runTaskRegistryMaintenance,
   setTaskRegistryMaintenanceRuntimeForTests,
   startTaskRegistryMaintenance,
-  stopTaskRegistryMaintenance,
+  stopTaskRegistryMaintenanceForTests,
   sweepTaskRegistry,
 } from "./task-registry.maintenance.js";
 import { configureTaskRegistryRuntime } from "./task-registry.store.js";
-import { summarizeTaskRecords } from "./task-registry.summary.js";
 import type { TaskDeliveryState, TaskRecord } from "./task-registry.types.js";
 
 const DEFAULT_TASK_RETENTION_MS = 7 * 24 * 60 * 60_000;
@@ -134,7 +137,7 @@ vi.mock("../agents/subagent-control.js", () => ({
 
 vi.mock("../utils/message-channel.js", () => ({
   isDeliverableMessageChannel: (channel: string) =>
-    channel === "notifychat" || channel === "guildchat" || channel === "discord",
+    channel === "notifychat" || channel === "guildchat",
 }));
 
 function configureTaskRegistryMaintenanceRuntimeForTest(params: {
@@ -429,7 +432,7 @@ function resetTaskRegistryMemoryForTest(opts?: { persist?: boolean }) {
 }
 
 async function withTaskRegistryTempDir<T>(
-  run: (root: string) => Promise<T>,
+  run: () => Promise<T>,
   options?: { durableStore?: boolean },
 ): Promise<T> {
   return await withTempDir({ prefix: "openclaw-task-registry-" }, async (root) => {
@@ -440,7 +443,7 @@ async function withTaskRegistryTempDir<T>(
         configureInMemoryTaskStoresForTests();
       }
       try {
-        return await run(root);
+        return await run();
       } finally {
         // Close both sqlite-backed registries before Windows temp-dir cleanup tries to remove them.
         resetTaskRegistryForTests({ persist: false });
@@ -472,7 +475,7 @@ describe("task-registry", () => {
     resetSystemEventsForTest();
     resetHeartbeatWakeStateForTests();
     resetAgentRunContextForTest();
-    resetCronActiveJobs();
+    resetCronActiveJobsForTests();
     resetActiveCronTaskRunsForTests();
     resetTaskRegistryControlRuntimeForTests();
     resetTaskRegistryDeliveryRuntimeForTests();
@@ -598,7 +601,7 @@ describe("task-registry", () => {
           aborted: true,
         },
       });
-      finalizeTaskRunByRunId({
+      markTaskTerminalByRunId({
         runId: "run-timeout-then-success",
         runtime: "cli",
         status: "succeeded",
@@ -769,14 +772,14 @@ describe("task-registry", () => {
         startedAt: 100,
       });
 
-      finalizeTaskRunByRunId({
+      markTaskTerminalByRunId({
         runId: "run-fail-then-success",
         runtime: "cli",
         status: "failed",
         endedAt: 200,
         error: "delivery failed",
       });
-      finalizeTaskRunByRunId({
+      markTaskTerminalByRunId({
         runId: "run-fail-then-success",
         runtime: "cli",
         status: "succeeded",
@@ -816,7 +819,7 @@ describe("task-registry", () => {
           endedAt: 200,
         },
       });
-      finalizeTaskRunByRunId({
+      markTaskTerminalByRunId({
         runId: "run-success-then-fail",
         runtime: "cli",
         status: "failed",
@@ -864,7 +867,7 @@ describe("task-registry", () => {
         deliveryStatus: "session_queued",
       });
 
-      expect(summarizeTaskRecords(listTaskRecords())).toEqual({
+      expect(getTaskRegistrySummary()).toEqual({
         total: 3,
         active: 2,
         terminal: 1,
@@ -1320,148 +1323,6 @@ describe("task-registry", () => {
     });
   });
 
-  it("delivers delegated ACP completion directly to an explicitly bound Discord thread", async () => {
-    await withTaskRegistryTempDir(async (root) => {
-      process.env.OPENCLAW_STATE_DIR = root;
-      resetTaskRegistryForTests();
-      const runId = "run-bound-discord-thread-terminal";
-      hoisted.sendMessageMock.mockResolvedValue({
-        channel: "discord",
-        to: "channel:parent-channel",
-        via: "direct",
-      });
-
-      createTaskRecord({
-        runtime: "acp",
-        ownerKey: "agent:main:discord:guild-123:channel-parent-channel",
-        scopeKind: "session",
-        requesterOrigin: {
-          channel: "discord",
-          to: "channel:parent-channel",
-          threadId: "thread-84022",
-        },
-        childSessionKey: "agent:main:acp:child",
-        runId,
-        task: "Investigate thread-bound ACP delivery",
-        status: "running",
-        deliveryStatus: "pending",
-        terminalSummary: "ACP final answer",
-        startedAt: 100,
-      });
-
-      emitAgentEvent({
-        runId,
-        stream: "lifecycle",
-        data: {
-          phase: "end",
-          endedAt: 250,
-        },
-      });
-
-      await waitForAssertion(() => {
-        const task = findTaskByRunId(runId);
-        if (!task) {
-          throw new Error(`Expected task for run ${runId}`);
-        }
-        expect(task.status).toBe("succeeded");
-        expect(task.deliveryStatus).toBe("delivered");
-      });
-      await waitForAssertion(() => expect(hoisted.sendMessageMock).toHaveBeenCalledTimes(1));
-      const message = sentMessageCall();
-      expectRecordFields(message, {
-        channel: "discord",
-        to: "channel:parent-channel",
-        threadId: "thread-84022",
-      });
-      expect(String(message.content)).toContain(
-        "Background task ready for review: ACP background task",
-      );
-      expect(String(message.content)).toContain("ACP final answer");
-      expect(String(message.content)).toContain(
-        "Next: parent will review/verify before calling it done.",
-      );
-      expect(peekSystemEvents("agent:main:discord:guild-123:channel-parent-channel")).toStrictEqual(
-        [],
-      );
-    });
-  });
-
-  it.each([
-    {
-      id: "missing-thread",
-      requesterOrigin: {
-        channel: "discord",
-        to: "channel:parent-channel",
-      },
-    },
-    {
-      id: "non-channel-target",
-      requesterOrigin: {
-        channel: "discord",
-        to: "user:U123",
-        threadId: "thread-84022",
-      },
-    },
-    {
-      id: "non-discord-channel",
-      requesterOrigin: {
-        channel: "guildchat",
-        to: "guildchat:channel:parent-channel",
-        threadId: "thread-84022",
-      },
-    },
-  ])(
-    "keeps delegated ACP completion queued without an explicit bound Discord thread ($id)",
-    async ({ requesterOrigin }) => {
-      await withTaskRegistryTempDir(async (root) => {
-        process.env.OPENCLAW_STATE_DIR = root;
-        resetTaskRegistryForTests();
-        const runId = `run-non-bound-discord-thread-terminal-${requesterOrigin.channel}-${requesterOrigin.to}`;
-        hoisted.sendMessageMock.mockResolvedValue({
-          channel: requesterOrigin.channel,
-          to: requesterOrigin.to,
-          via: "direct",
-        });
-
-        createTaskRecord({
-          runtime: "acp",
-          ownerKey: "agent:main:discord:guild-123:channel-parent-channel",
-          scopeKind: "session",
-          requesterOrigin,
-          childSessionKey: "agent:main:acp:child",
-          runId,
-          task: "Investigate thread-bound ACP delivery",
-          status: "running",
-          deliveryStatus: "pending",
-          terminalSummary: "ACP final answer",
-          startedAt: 100,
-        });
-
-        emitAgentEvent({
-          runId,
-          stream: "lifecycle",
-          data: {
-            phase: "end",
-            endedAt: 250,
-          },
-        });
-
-        await waitForAssertion(() => {
-          const task = findTaskByRunId(runId);
-          if (!task) {
-            throw new Error(`Expected task for run ${runId}`);
-          }
-          expect(task.status).toBe("succeeded");
-          expect(task.deliveryStatus).toBe("session_queued");
-        });
-        expect(hoisted.sendMessageMock).not.toHaveBeenCalled();
-        expect(peekSystemEvents("agent:main:discord:guild-123:channel-parent-channel")).toEqual([
-          expect.stringContaining("Background task ready for review: ACP background task"),
-        ]);
-      });
-    },
-  );
-
   it.each([
     {
       id: "channel",
@@ -1723,8 +1584,8 @@ describe("task-registry", () => {
         startedAt: 100,
       });
 
-      recordTaskProgressByRunId({
-        runId: "run-detail-leak",
+      setTaskProgressById({
+        taskId: findTaskByRunId("run-detail-leak")!.taskId,
         progressSummary:
           "I am loading the local session context and checking helper command availability before writing the file.",
       });
@@ -2202,7 +2063,7 @@ describe("task-registry", () => {
       });
       nowSpy.mockRestore();
 
-      expect(listTasksForOwnerKey("agent:main:main")[0]?.taskId).toBe(latest.taskId);
+      expect(findLatestTaskForOwnerKey("agent:main:main")?.taskId).toBe(latest.taskId);
       expect(listTasksForOwnerKey("agent:main:main").map((task) => task.taskId)).toEqual([
         latest.taskId,
         older.taskId,
@@ -2270,6 +2131,9 @@ describe("task-registry", () => {
         task: "Missing child",
         status: "running",
         deliveryStatus: "pending",
+      });
+      setTaskTimingById({
+        taskId: task.taskId,
         lastEventAt: Date.now() - 10 * 60_000,
       });
 
@@ -2332,6 +2196,9 @@ describe("task-registry", () => {
         task: "Missing child",
         status: "running",
         deliveryStatus: "pending",
+      });
+      setTaskTimingById({
+        taskId: task.taskId,
         lastEventAt: now - 10 * 60_000,
       });
 
@@ -2373,6 +2240,9 @@ describe("task-registry", () => {
         status: "running",
         deliveryStatus: "not_applicable",
         notifyPolicy: "silent",
+      });
+      setTaskTimingById({
+        taskId: task.taskId,
         lastEventAt: now - 10 * 60_000,
       });
 
@@ -2405,6 +2275,9 @@ describe("task-registry", () => {
         status: "running",
         deliveryStatus: "not_applicable",
         notifyPolicy: "silent",
+      });
+      setTaskTimingById({
+        taskId: task.taskId,
         lastEventAt: now - 31 * 60_000,
       });
 
@@ -2417,70 +2290,6 @@ describe("task-registry", () => {
       expectRecordFields(requireTaskById(task.taskId), {
         status: "lost",
         error: "Codex native subagent stopped reporting progress",
-      });
-    });
-  });
-
-  it("keeps fresh childless copilot-native subagent tasks live", async () => {
-    await withTaskRegistryTempDir(async () => {
-      resetTaskRegistryForTests();
-      const now = Date.now();
-
-      const task = createTaskRecord({
-        runtime: "subagent",
-        taskKind: "copilot-native",
-        ownerKey: "agent:main:main",
-        scopeKind: "session",
-        sourceId: "copilot-agent:child-agent",
-        runId: "copilot-agent:child-agent",
-        task: "Copilot native child",
-        status: "running",
-        deliveryStatus: "not_applicable",
-        notifyPolicy: "silent",
-        lastEventAt: now - 10 * 60_000,
-      });
-
-      expect(await runTaskRegistryMaintenance()).toEqual({
-        reconciled: 0,
-        recovered: 0,
-        cleanupStamped: 0,
-        pruned: 0,
-      });
-      expectRecordFields(requireTaskById(task.taskId), {
-        status: "running",
-        lastEventAt: now - 10 * 60_000,
-      });
-    });
-  });
-
-  it("marks stale childless copilot-native subagent tasks lost", async () => {
-    await withTaskRegistryTempDir(async () => {
-      resetTaskRegistryForTests();
-      const now = Date.now();
-
-      const task = createTaskRecord({
-        runtime: "subagent",
-        taskKind: "copilot-native",
-        ownerKey: "agent:main:main",
-        scopeKind: "session",
-        sourceId: "copilot-agent:child-agent",
-        runId: "copilot-agent:child-agent",
-        task: "Copilot native child",
-        status: "running",
-        deliveryStatus: "not_applicable",
-        notifyPolicy: "silent",
-        lastEventAt: now - 31 * 60_000,
-      });
-
-      expect(await runTaskRegistryMaintenance()).toEqual({
-        reconciled: 1,
-        recovered: 0,
-        cleanupStamped: 0,
-        pruned: 0,
-      });
-      expectRecordFields(requireTaskById(task.taskId), {
-        status: "lost",
-        error: "Native subagent stopped reporting progress",
       });
     });
   });
@@ -2501,6 +2310,9 @@ describe("task-registry", () => {
         status: "running",
         deliveryStatus: "not_applicable",
         notifyPolicy: "silent",
+      });
+      setTaskTimingById({
+        taskId: task.taskId,
         lastEventAt: now - 31 * 60_000,
       });
 
@@ -2533,12 +2345,9 @@ describe("task-registry", () => {
         task: "Old ACP task",
         status: "succeeded",
         deliveryStatus: "delivered",
-        lastEventAt: now - 60_000,
       });
-      finalizeTaskRunByRunId({
-        runId: "run-terminal-acp-oneshot",
-        runtime: "acp",
-        status: "succeeded",
+      setTaskTimingById({
+        taskId: task.taskId,
         endedAt: now - 60_000,
         lastEventAt: now - 60_000,
       });
@@ -2686,12 +2495,9 @@ describe("task-registry", () => {
         task: "Old persistent ACP task",
         status: "failed",
         deliveryStatus: "failed",
-        lastEventAt: now - 60_000,
       });
-      finalizeTaskRunByRunId({
-        runId: "run-terminal-acp-persistent",
-        runtime: "acp",
-        status: "failed",
+      setTaskTimingById({
+        taskId: task.taskId,
         endedAt: now - 60_000,
         lastEventAt: now - 60_000,
       });
@@ -2741,12 +2547,9 @@ describe("task-registry", () => {
         task: "Thread-bound ACP session",
         status: "succeeded",
         deliveryStatus: "delivered",
-        lastEventAt: now - 60_000,
       });
-      finalizeTaskRunByRunId({
-        runId: "run-terminal-acp-bound",
-        runtime: "acp",
-        status: "succeeded",
+      setTaskTimingById({
+        taskId: task.taskId,
         endedAt: now - 60_000,
         lastEventAt: now - 60_000,
       });
@@ -2880,7 +2683,7 @@ describe("task-registry", () => {
     await withTaskRegistryTempDir(async () => {
       resetTaskRegistryMemoryForTest();
 
-      createTaskRecord({
+      const task = createTaskRecord({
         runtime: "cli",
         ownerKey: "agent:main:main",
         scopeKind: "session",
@@ -2890,12 +2693,9 @@ describe("task-registry", () => {
         status: "succeeded",
         deliveryStatus: "not_applicable",
         startedAt: Date.now() - 9 * 24 * 60 * 60_000,
-        lastEventAt: Date.now() - 8 * 24 * 60 * 60_000,
       });
-      finalizeTaskRunByRunId({
-        runId: "run-prune",
-        runtime: "cli",
-        status: "succeeded",
+      setTaskTimingById({
+        taskId: task.taskId,
         endedAt: Date.now() - 8 * 24 * 60 * 60_000,
         lastEventAt: Date.now() - 8 * 24 * 60 * 60_000,
       });
@@ -2975,11 +2775,14 @@ describe("task-registry", () => {
         task: "Missing child",
         status: "running",
         deliveryStatus: "pending",
+      });
+      setTaskTimingById({
+        taskId: task.taskId,
         lastEventAt: now - 10 * 60_000,
       });
 
       startTaskRegistryMaintenance();
-      stopTaskRegistryMaintenance();
+      stopTaskRegistryMaintenanceForTests();
 
       await vi.advanceTimersByTimeAsync(5_000);
       await flushAsyncWork();
@@ -3203,8 +3006,8 @@ describe("task-registry", () => {
       });
 
       nowSpy.mockReturnValue(1_700_000_001_000);
-      markTaskRunningByRunId({
-        runId: "run-backdated-update",
+      setTaskTimingById({
+        taskId: task.taskId,
         startedAt: 1_699_999_998_000,
         lastEventAt: 1_699_999_998_500,
       });
@@ -3276,7 +3079,7 @@ describe("task-registry", () => {
         },
       });
 
-      createTaskRecord({
+      const staleTask = createTaskRecord({
         runtime: "cli",
         ownerKey: "agent:main:main",
         scopeKind: "session",
@@ -3286,10 +3089,13 @@ describe("task-registry", () => {
         status: "running",
         deliveryStatus: "pending",
         notifyPolicy: "silent",
+      });
+      setTaskTimingById({
+        taskId: staleTask.taskId,
         startedAt: now - 60_000,
         lastEventAt: now - 60_000,
       });
-      expect(summarizeTaskRecords(listTaskRecords()).active).toBe(1);
+      expect(getTaskRegistrySummary().active).toBe(1);
 
       durableTasks = new Map([
         [
@@ -3320,7 +3126,7 @@ describe("task-registry", () => {
         taskId: "task-durable",
         status: "cancelled",
       });
-      expect(summarizeTaskRecords(listTaskRecords()).active).toBe(0);
+      expect(getTaskRegistrySummary().active).toBe(0);
     });
   });
 
@@ -3832,43 +3638,6 @@ describe("task-registry", () => {
         sourceId: "codex-thread:child-thread",
         runId: "codex-thread:child-thread",
         task: "Codex native child",
-        status: "running",
-        deliveryStatus: "not_applicable",
-        notifyPolicy: "silent",
-      });
-
-      const result = await cancelTaskById({
-        cfg: {} as never,
-        taskId: task.taskId,
-      });
-
-      expectRecordFields(result, {
-        found: true,
-        cancelled: true,
-      });
-      expectRecordFields(result.task, {
-        taskId: task.taskId,
-        status: "cancelled",
-        endedAt: expect.any(Number),
-        lastEventAt: expect.any(Number),
-        cleanupAfter: expect.any(Number),
-        error: "Cancelled by operator.",
-      });
-      expect(hoisted.killSubagentRunAdminMock).not.toHaveBeenCalled();
-    });
-  });
-
-  it("cancels childless copilot-native tasks without routing through OpenClaw subagent sessions", async () => {
-    await withTaskRegistryTempDir(async () => {
-      resetTaskRegistryForTests();
-      const task = createTaskRecord({
-        runtime: "subagent",
-        taskKind: "copilot-native",
-        ownerKey: "agent:main:main",
-        scopeKind: "session",
-        sourceId: "copilot-agent:child-agent",
-        runId: "copilot-agent:child-agent",
-        task: "Copilot native child",
         status: "running",
         deliveryStatus: "not_applicable",
         notifyPolicy: "silent",

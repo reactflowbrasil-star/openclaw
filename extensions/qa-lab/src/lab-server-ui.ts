@@ -90,12 +90,9 @@ function listUiAssetFiles(rootDir: string, currentDir = rootDir): string[] {
   return files;
 }
 
-export function resolveUiAssetVersion(
-  overrideDir?: string | null,
-  repoRoot = process.cwd(),
-): string | null {
+export function resolveUiAssetVersion(overrideDir?: string | null): string | null {
   try {
-    const distDir = resolveUiDistDir(overrideDir, repoRoot);
+    const distDir = resolveUiDistDir(overrideDir);
     const indexPath = path.join(distDir, "index.html");
     if (!fs.existsSync(indexPath) || !fs.statSync(indexPath).isFile()) {
       return null;

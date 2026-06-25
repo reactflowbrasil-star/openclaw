@@ -3,7 +3,6 @@
  */
 import { vi } from "vitest";
 import type { Mock } from "vitest";
-import type { ChatAbortMarker } from "../server-chat-state.js";
 import type { GatewayRequestHandler, RespondFn } from "./types.js";
 
 export function createActiveRun(
@@ -38,7 +37,7 @@ type ChatAbortTestContext = Record<string, unknown> & {
   dedupe: Map<string, unknown>;
   agentDeltaSentAt: Map<string, number>;
   bufferedAgentEvents: Map<string, unknown>;
-  chatAbortedRuns: Map<string, ChatAbortMarker>;
+  chatAbortedRuns: Map<string, number>;
   clearChatRunState: (runId: string) => void;
   removeChatRun: (
     ...args: unknown[]
@@ -63,7 +62,7 @@ export function createChatAbortContext(
     dedupe: new Map(),
     agentDeltaSentAt: new Map(),
     bufferedAgentEvents: new Map(),
-    chatAbortedRuns: new Map<string, ChatAbortMarker>(),
+    chatAbortedRuns: new Map<string, number>(),
     removeChatRun: vi
       .fn()
       .mockImplementation((run: string) => ({ sessionKey: "main", clientRunId: run })),

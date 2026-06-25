@@ -63,7 +63,6 @@ export type TypingSignaler = {
   signalTextDelta: (text?: string) => Promise<void>;
   signalReasoningDelta: () => Promise<void>;
   signalToolStart: () => Promise<void>;
-  signalExecutionActivity?: () => Promise<void>;
 };
 
 /** Creates a typing signaler that starts or refreshes typing from stream events. */
@@ -157,16 +156,6 @@ export function createTypingSignaler(params: {
     typing.refreshTypingTtl();
   };
 
-  const signalExecutionActivity = async () => {
-    if (disabled) {
-      return;
-    }
-    if (!typing.isActive()) {
-      await typing.startTypingLoop();
-    }
-    typing.refreshTypingTtl();
-  };
-
   return {
     mode,
     shouldStartImmediately,
@@ -178,6 +167,5 @@ export function createTypingSignaler(params: {
     signalTextDelta,
     signalReasoningDelta,
     signalToolStart,
-    signalExecutionActivity,
   };
 }

@@ -25,23 +25,18 @@ export interface HealthCheckRunResult extends Omit<HealthRepairResult, "changes"
   readonly effects?: readonly HealthRepairEffect[];
 }
 
-/** Internal runner selection metadata. This is intentionally not part of the public SDK type. */
-export interface HealthCheckSelectionOptions {
-  readonly defaultEnabled?: boolean;
-}
-
-export type SplitHealthCheckInput = HealthCheck & HealthCheckSelectionOptions;
-
 /** Health-check implementation that owns its own detect/repair orchestration. */
-export interface RunnableHealthCheck
-  extends Pick<HealthCheck, "id" | "kind" | "description" | "source">, HealthCheckSelectionOptions {
+export interface RunnableHealthCheck extends Pick<
+  HealthCheck,
+  "id" | "kind" | "description" | "source"
+> {
   run(ctx: HealthCheckRunContext, scope?: HealthCheckScope): Promise<HealthCheckRunResult>;
 }
 
-export type HealthCheckInput = SplitHealthCheckInput | RunnableHealthCheck;
+export type HealthCheckInput = HealthCheck | RunnableHealthCheck;
 
 /** Normalized check contract consumed by lint and repair runners. */
-export interface RegisteredHealthCheck extends HealthCheck, HealthCheckSelectionOptions {
+export interface RegisteredHealthCheck extends HealthCheck {
   readonly sourceContract: "split" | "run";
   run(ctx: HealthCheckRunContext, scope?: HealthCheckScope): Promise<HealthCheckRunResult>;
 }

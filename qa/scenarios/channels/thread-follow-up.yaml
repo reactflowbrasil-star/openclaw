@@ -6,7 +6,7 @@ scenario:
   coverage:
     primary:
       - channels.threads
-      - channels.thread-parent-child-placement
+      - thread-parent-child-placement
     secondary:
       - channels.qa-channel
   objective: Verify the agent can keep follow-up work inside a thread and not leak context into the root channel.
@@ -24,7 +24,6 @@ scenario:
     kind: flow
     summary: Verify the agent can keep follow-up work inside a thread and not leak context into the root channel.
     config:
-      requiredChannelDriver: qa-channel
       prompt: "@openclaw reply in one short sentence inside this thread only. Do not use ACP or any external runtime. Confirm you stayed in-thread."
 
 flow:

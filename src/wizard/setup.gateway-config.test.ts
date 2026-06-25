@@ -332,7 +332,7 @@ describe("configureGatewayForSetup", () => {
       ...createQuickstartGateway("token"),
       token: {
         source: "exec" as const,
-        provider: "gatewaytokens",
+        provider: "gatewayTokens",
         id: "gateway/auth/token",
       },
     };
@@ -348,7 +348,7 @@ describe("configureGatewayForSetup", () => {
       nextConfig: {
         secrets: {
           providers: {
-            gatewaytokens: {
+            gatewayTokens: {
               source: "exec",
               command: process.execPath,
               allowInsecurePath: true,

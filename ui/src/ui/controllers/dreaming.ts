@@ -1,4 +1,3 @@
-import { isGatewayMethodAdvertised } from "../gateway-methods.ts";
 // Control UI controller manages dreaming gateway state.
 import type { GatewayBrowserClient, GatewayHelloOk } from "../gateway.ts";
 import { isPluginEnabledInConfigSnapshot } from "../plugin-activation.ts";
@@ -254,8 +253,16 @@ function isMemoryWikiEnabled(state: DreamingState): boolean {
   });
 }
 
+function hasGatewayMethod(state: DreamingState, method: string): boolean | null {
+  const methods = state.hello?.features?.methods;
+  if (!Array.isArray(methods)) {
+    return null;
+  }
+  return methods.includes(method);
+}
+
 function canCallMemoryWikiMethod(state: DreamingState, method: string): boolean {
-  const available = isGatewayMethodAdvertised(state, method);
+  const available = hasGatewayMethod(state, method);
   if (available !== null) {
     return available;
   }

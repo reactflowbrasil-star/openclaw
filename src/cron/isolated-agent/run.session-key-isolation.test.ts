@@ -1,7 +1,10 @@
 // Session key isolation tests cover separate keys for concurrent cron runs.
 import { describe, expect, it } from "vitest";
-import { makeIsolatedAgentJobFixture, makeIsolatedAgentParamsFixture } from "./job-fixtures.js";
-import { setupRunCronIsolatedAgentTurnSuite } from "./run.suite-helpers.js";
+import {
+  makeIsolatedAgentTurnJob,
+  makeIsolatedAgentTurnParams,
+  setupRunCronIsolatedAgentTurnSuite,
+} from "./run.suite-helpers.js";
 import {
   isCliProviderMock,
   loadRunCronIsolatedAgentTurn,
@@ -37,9 +40,9 @@ describe("runCronIsolatedAgentTurn isolated session identity", () => {
     mockRunCronFallbackPassthrough();
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
+      makeIsolatedAgentTurnParams({
         sessionKey: "cron:daily-monitor",
-        job: makeIsolatedAgentJobFixture({
+        job: makeIsolatedAgentTurnJob({
           payload: {
             kind: "agentTurn",
             message: "test",
@@ -95,9 +98,9 @@ describe("runCronIsolatedAgentTurn isolated session identity", () => {
       );
     mockRunCronFallbackPassthrough();
 
-    const params = makeIsolatedAgentParamsFixture({
+    const params = makeIsolatedAgentTurnParams({
       sessionKey: "cron:daily-monitor",
-      job: makeIsolatedAgentJobFixture({
+      job: makeIsolatedAgentTurnJob({
         payload: {
           kind: "agentTurn",
           message: "test",
@@ -135,9 +138,9 @@ describe("runCronIsolatedAgentTurn isolated session identity", () => {
     mockRunCronFallbackPassthrough();
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
+      makeIsolatedAgentTurnParams({
         sessionKey: "project-alpha-monitor",
-        job: makeIsolatedAgentJobFixture({
+        job: makeIsolatedAgentTurnJob({
           sessionTarget: "session:project-alpha-monitor",
         }),
       }),
@@ -177,9 +180,9 @@ describe("runCronIsolatedAgentTurn isolated session identity", () => {
     });
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
+      makeIsolatedAgentTurnParams({
         sessionKey: "cron:cli-monitor",
-        job: makeIsolatedAgentJobFixture({
+        job: makeIsolatedAgentTurnJob({
           payload: {
             kind: "agentTurn",
             message: "test",
@@ -216,9 +219,9 @@ describe("runCronIsolatedAgentTurn isolated session identity", () => {
     });
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
+      makeIsolatedAgentTurnParams({
         sessionKey: "hook:webhook:cli-monitor",
-        job: makeIsolatedAgentJobFixture({
+        job: makeIsolatedAgentTurnJob({
           payload: {
             kind: "agentTurn",
             message: "test",

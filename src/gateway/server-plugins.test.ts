@@ -71,6 +71,7 @@ vi.mock("../channels/registry.js", () => ({
   CHAT_CHANNEL_ORDER: [],
   CHANNEL_IDS: [],
   listChatChannels: () => [],
+  listChatChannelAliases: () => [],
   getChatChannelMeta: () => null,
   normalizeChatChannelId: () => null,
   normalizeChannelId: () => null,
@@ -762,11 +763,6 @@ describe("loadGatewayPlugins", () => {
         expect(opts.req.method).toBe("sessions.get");
         expect(opts.req.params).toEqual({ key: "s-legacy" });
         opts.respond(true, { messages: [{ id: "m-2" }] });
-      })
-      .mockImplementationOnce(async (opts: HandleGatewayRequestOptions) => {
-        expect(opts.req.method).toBe("sessions.get");
-        expect(opts.req.params).toEqual({ key: "s-limited", limit: 1_000 });
-        opts.respond(true, { messages: [{ id: "m-3" }] });
       });
 
     await expect(runtime.getSessionMessages({ sessionKey: "s-read" })).resolves.toEqual({
@@ -774,14 +770,6 @@ describe("loadGatewayPlugins", () => {
     });
     await expect(runtime.getSession({ sessionKey: "s-legacy" })).resolves.toEqual({
       messages: [{ id: "m-2" }],
-    });
-    await expect(
-      runtime.getSessionMessages({
-        sessionKey: "s-limited",
-        limit: 9e15,
-      }),
-    ).resolves.toEqual({
-      messages: [{ id: "m-3" }],
     });
   });
 

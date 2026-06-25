@@ -51,17 +51,9 @@ function buildVersionsUrl(baseUrl: string) {
 }
 
 async function isMatrixVersionsReachable(baseUrl: string, fetchImpl: FetchLike) {
-  let response: Awaited<ReturnType<FetchLike>> | undefined;
-  try {
-    response = await fetchImpl(buildVersionsUrl(baseUrl));
-    return response.ok;
-  } catch {
-    return false;
-  } finally {
-    try {
-      await response?.body?.cancel?.();
-    } catch {}
-  }
+  return await fetchImpl(buildVersionsUrl(baseUrl))
+    .then((response) => response.ok)
+    .catch(() => false);
 }
 
 async function withMatrixQaHarnessTimeout<T>(

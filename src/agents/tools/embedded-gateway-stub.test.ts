@@ -126,9 +126,8 @@ describe("embedded gateway stub", () => {
     expect(runtime.readSessionMessagesAsync).toHaveBeenCalledWith(
       {
         agentId: "main",
-        sessionEntry: { sessionId: "sess-main" },
+        sessionFile: undefined,
         sessionId: "sess-main",
-        sessionKey: "agent:main:main",
         storePath: "/tmp/openclaw-sessions.json",
       },
       {
@@ -193,9 +192,8 @@ describe("embedded gateway stub", () => {
     expect(runtime.readSessionMessagesAsync).toHaveBeenCalledWith(
       {
         agentId: "main",
-        sessionEntry: { sessionId: "sess-main" },
+        sessionFile: undefined,
         sessionId: "sess-main",
-        sessionKey: "agent:main:main",
         storePath: "/tmp/openclaw-sessions.json",
       },
       {
@@ -227,9 +225,8 @@ describe("embedded gateway stub", () => {
     expect(runtime.readSessionMessagesAsync).toHaveBeenCalledWith(
       {
         agentId: "main",
-        sessionEntry: { sessionId: "sess-main" },
+        sessionFile: undefined,
         sessionId: "sess-main",
-        sessionKey: "agent:main:main",
         storePath: "/tmp/openclaw-sessions.json",
       },
       {

@@ -22,6 +22,7 @@ vi.mock("openclaw/plugin-sdk/memory-core-host-engine-embeddings", () => ({
 import llamaCppPlugin from "./index.js";
 import {
   DEFAULT_LLAMA_CPP_EMBEDDING_MODEL,
+  createLlamaCppEmbeddingProvider,
   createLlamaCppMemoryEmbeddingProvider,
   formatLlamaCppSetupError,
   llamaCppEmbeddingProviderAdapter,
@@ -70,16 +71,14 @@ describe("llama.cpp provider plugin", () => {
     });
     const abortController = new AbortController();
 
-    const result = await llamaCppEmbeddingProviderAdapter.create({
-      config: {},
-      provider: "local",
-      model: "text-embedding-3-small",
-    });
-    const provider = result.provider;
-    expect(provider).not.toBeNull();
-    if (!provider) {
-      throw new Error("expected llama.cpp provider");
-    }
+    const provider = await createLlamaCppEmbeddingProvider(
+      {
+        config: {},
+        provider: "local",
+        model: "text-embedding-3-small",
+      },
+      { nodeLlamaCppImportUrl: "file:///plugin/node-llama-cpp.js" },
+    );
 
     await expect(provider.embed("hello")).resolves.toEqual([0.6, 0.8]);
     await expect(
@@ -101,7 +100,7 @@ describe("llama.cpp provider plugin", () => {
         },
       },
       {
-        nodeLlamaCppImportUrl: expect.stringContaining("node-llama-cpp"),
+        nodeLlamaCppImportUrl: "file:///plugin/node-llama-cpp.js",
       },
     );
     const workerProvider =

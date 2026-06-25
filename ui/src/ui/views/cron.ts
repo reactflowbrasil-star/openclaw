@@ -925,11 +925,7 @@ export function renderCron(props: CronProps) {
                       ? html`
                           <label class="field cron-span-2">
                             ${renderFieldLabel(t("cron.form.payloadKind"))}
-                            <input
-                              id="cron-payload-kind"
-                              .value=${t("cron.form.command")}
-                              readonly
-                            />
+                            <input id="cron-payload-kind" .value=${"Command"} readonly />
                           </label>
                         `
                       : html`
@@ -985,7 +981,7 @@ export function renderCron(props: CronProps) {
                   <label class="field cron-span-2">
                     ${renderFieldLabel(
                       payloadLocked
-                        ? t("cron.form.command")
+                        ? "Command"
                         : props.form.payloadKind === "systemEvent"
                           ? t("cron.form.mainTimelineMessage")
                           : t("cron.form.assistantTaskPrompt"),

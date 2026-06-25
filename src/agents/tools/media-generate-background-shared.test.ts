@@ -1,26 +1,15 @@
 // Background media generation tests cover detached task completion, requester
 // wake delivery, and direct media fallback behavior.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionEntry } from "../../config/sessions/types.js";
 
 const subagentAnnounceDeliveryMocks = vi.hoisted(() => ({
   deliverSubagentAnnouncement: vi.fn(),
-  loadRequesterSessionEntry: vi.fn<() => { entry: Partial<SessionEntry> | undefined }>(() => ({
-    entry: undefined,
-  })),
-}));
-const detachedTaskRuntimeMocks = vi.hoisted(() => ({
-  completeTaskRunByRunId: vi.fn(),
-  createRunningTaskRun: vi.fn(() => ({ taskId: "task-pinned-route" })),
-  failTaskRunByRunId: vi.fn(),
-  recordTaskRunProgressByRunId: vi.fn(),
 }));
 const taskRegistryDeliveryRuntimeMocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
 }));
 
 vi.mock("../subagent-announce-delivery.js", () => subagentAnnounceDeliveryMocks);
-vi.mock("../../tasks/detached-task-runtime.js", () => detachedTaskRuntimeMocks);
 vi.mock("../../tasks/task-registry-delivery-runtime.js", () => taskRegistryDeliveryRuntimeMocks);
 
 import {
@@ -31,25 +20,8 @@ import {
 
 beforeEach(() => {
   subagentAnnounceDeliveryMocks.deliverSubagentAnnouncement.mockReset();
-  subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReset();
-  subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReturnValue({ entry: undefined });
-  detachedTaskRuntimeMocks.createRunningTaskRun.mockClear();
   taskRegistryDeliveryRuntimeMocks.sendMessage.mockReset();
 });
-
-function createImageMediaLifecycle() {
-  return createMediaGenerationTaskLifecycle({
-    toolName: "image_generate",
-    taskKind: "image_generation",
-    label: "Image generation",
-    queuedProgressSummary: "Queued image generation",
-    generatedLabel: "image",
-    failureProgressSummary: "Image generation failed",
-    eventSource: "image_generation",
-    announceType: "image generation task",
-    completionLabel: "image",
-  });
-}
 
 describe("shouldDetachMediaGenerationTask", () => {
   it("detaches session-backed media generation", () => {
@@ -406,139 +378,21 @@ describe("scheduleMediaGenerationTaskCompletion", () => {
 });
 
 describe("createMediaGenerationTaskLifecycle", () => {
-  it("pins a missing requester target from session state when the task starts", async () => {
-    subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReturnValue({
-      entry: {
-        lastChannel: "telegram",
-        lastTo: "5866004662",
-        lastAccountId: "bot-1",
-      },
-    });
-    subagentAnnounceDeliveryMocks.deliverSubagentAnnouncement.mockResolvedValueOnce({
-      delivered: true,
-    });
-    const lifecycle = createImageMediaLifecycle();
-
-    const handle = lifecycle.createTaskRun({
-      sessionKey: "agent:main:telegram:5866004662",
-      requesterOrigin: { channel: "telegram" },
-      prompt: "proof image",
-    });
-    expect(handle?.requesterOrigin).toEqual({
-      channel: "telegram",
-      to: "5866004662",
-      accountId: "bot-1",
-    });
-
-    subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReturnValue({
-      entry: {
-        lastChannel: "telegram",
-        lastTo: "other-peer",
-        lastAccountId: "bot-1",
-      },
-    });
-    await lifecycle.wakeTaskCompletion({
-      handle,
-      status: "ok",
-      statusLabel: "completed successfully",
-      result: "generated",
-    });
-    expect(subagentAnnounceDeliveryMocks.deliverSubagentAnnouncement).toHaveBeenCalledWith(
-      expect.objectContaining({
-        completionDirectOrigin: {
-          channel: "telegram",
-          to: "5866004662",
-          accountId: "bot-1",
-        },
-      }),
-    );
-  });
-
-  it("does not pin a session target from another account", () => {
-    subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReturnValue({
-      entry: {
-        lastChannel: "telegram",
-        lastTo: "peer-b",
-        lastAccountId: "bot-b",
-      },
-    });
-    const lifecycle = createImageMediaLifecycle();
-
-    const handle = lifecycle.createTaskRun({
-      sessionKey: "agent:main:telegram:shared",
-      requesterOrigin: { channel: "telegram", accountId: "bot-a" },
-      prompt: "proof image",
-    });
-
-    expect(handle?.requesterOrigin).toEqual({
-      channel: "telegram",
-      to: undefined,
-      accountId: "bot-a",
-    });
-
-    const accountOnlyHandle = lifecycle.createTaskRun({
-      sessionKey: "agent:main:telegram:shared",
-      requesterOrigin: { accountId: "bot-a" },
-      prompt: "account-only proof image",
-    });
-    expect(accountOnlyHandle?.requesterOrigin).toEqual({
-      channel: undefined,
-      to: undefined,
-      accountId: "bot-a",
-    });
-  });
-
-  it("does not pin a stored thread from a different requester target", () => {
-    subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReturnValue({
-      entry: {
-        lastChannel: "telegram",
-        lastTo: "room-b",
-        lastThreadId: 99,
-      },
-    });
-    const lifecycle = createImageMediaLifecycle();
-
-    const handle = lifecycle.createTaskRun({
-      sessionKey: "agent:main:telegram:room-a",
-      requesterOrigin: { channel: "telegram", to: "room-a" },
-      prompt: "proof image",
-    });
-
-    expect(handle?.requesterOrigin).toEqual({
-      channel: "telegram",
-      to: "room-a",
-      accountId: undefined,
-    });
-  });
-
-  it("pins the external session route for an internal requester origin", () => {
-    subagentAnnounceDeliveryMocks.loadRequesterSessionEntry.mockReturnValue({
-      entry: {
-        lastChannel: "telegram",
-        lastTo: "room-a",
-        lastAccountId: "bot-1",
-      },
-    });
-    const lifecycle = createImageMediaLifecycle();
-
-    const handle = lifecycle.createTaskRun({
-      sessionKey: "agent:main:telegram:room-a",
-      requesterOrigin: { channel: "webchat" },
-      prompt: "proof image",
-    });
-
-    expect(handle?.requesterOrigin).toEqual({
-      channel: "telegram",
-      to: "room-a",
-      accountId: "bot-1",
-    });
-  });
-
   it("returns the completion wake delivery result", async () => {
     subagentAnnounceDeliveryMocks.deliverSubagentAnnouncement.mockResolvedValueOnce({
       delivered: true,
     });
-    const lifecycle = createImageMediaLifecycle();
+    const lifecycle = createMediaGenerationTaskLifecycle({
+      toolName: "image_generate",
+      taskKind: "image_generation",
+      label: "Image generation",
+      queuedProgressSummary: "Queued image generation",
+      generatedLabel: "image",
+      failureProgressSummary: "Image generation failed",
+      eventSource: "image_generation",
+      announceType: "image generation task",
+      completionLabel: "image",
+    });
 
     await expect(
       lifecycle.wakeTaskCompletion({
@@ -566,7 +420,17 @@ describe("createMediaGenerationTaskLifecycle", () => {
       terminal: true,
       error: "generated media direct delivery failed after partial upload",
     });
-    const lifecycle = createImageMediaLifecycle();
+    const lifecycle = createMediaGenerationTaskLifecycle({
+      toolName: "image_generate",
+      taskKind: "image_generation",
+      label: "Image generation",
+      queuedProgressSummary: "Queued image generation",
+      generatedLabel: "image",
+      failureProgressSummary: "Image generation failed",
+      eventSource: "image_generation",
+      announceType: "image generation task",
+      completionLabel: "image",
+    });
 
     await expect(
       lifecycle.wakeTaskCompletion({
@@ -594,7 +458,17 @@ describe("createMediaGenerationTaskLifecycle", () => {
       error: "completion agent did not deliver generated media",
     });
     taskRegistryDeliveryRuntimeMocks.sendMessage.mockResolvedValueOnce({});
-    const lifecycle = createImageMediaLifecycle();
+    const lifecycle = createMediaGenerationTaskLifecycle({
+      toolName: "image_generate",
+      taskKind: "image_generation",
+      label: "Image generation",
+      queuedProgressSummary: "Queued image generation",
+      generatedLabel: "image",
+      failureProgressSummary: "Image generation failed",
+      eventSource: "image_generation",
+      announceType: "image generation task",
+      completionLabel: "image",
+    });
 
     await expect(
       lifecycle.wakeTaskCompletion({
@@ -708,7 +582,17 @@ describe("createMediaGenerationTaskLifecycle", () => {
       reason: "requester_abandoned",
       error: "requester session abandoned after timeout",
     });
-    const lifecycle = createImageMediaLifecycle();
+    const lifecycle = createMediaGenerationTaskLifecycle({
+      toolName: "image_generate",
+      taskKind: "image_generation",
+      label: "Image generation",
+      queuedProgressSummary: "Queued image generation",
+      generatedLabel: "image",
+      failureProgressSummary: "Image generation failed",
+      eventSource: "image_generation",
+      announceType: "image generation task",
+      completionLabel: "image",
+    });
 
     await expect(
       lifecycle.wakeTaskCompletion({
@@ -738,7 +622,17 @@ describe("createMediaGenerationTaskLifecycle", () => {
       path: "direct",
       error: "gateway request timeout for agent",
     });
-    const lifecycle = createImageMediaLifecycle();
+    const lifecycle = createMediaGenerationTaskLifecycle({
+      toolName: "image_generate",
+      taskKind: "image_generation",
+      label: "Image generation",
+      queuedProgressSummary: "Queued image generation",
+      generatedLabel: "image",
+      failureProgressSummary: "Image generation failed",
+      eventSource: "image_generation",
+      announceType: "image generation task",
+      completionLabel: "image",
+    });
 
     await expect(
       lifecycle.wakeTaskCompletion({

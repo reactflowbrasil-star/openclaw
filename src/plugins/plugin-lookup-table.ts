@@ -10,18 +10,33 @@ import {
   isPluginMetadataSnapshotCompatible,
   resolvePluginMetadataSnapshot,
   type PluginMetadataSnapshot,
+  type PluginMetadataSnapshotOwnerMaps,
 } from "./plugin-metadata-snapshot.js";
 import type { PluginRegistrySnapshot } from "./plugin-registry-snapshot.js";
 
-export type PluginLookUpTableMetrics = PluginMetadataSnapshot["metrics"] & {
+export type PluginLookUpTableOwnerMaps = PluginMetadataSnapshotOwnerMaps;
+
+export type PluginLookUpTableStartupPlan = GatewayStartupPluginPlan;
+
+export type PluginLookUpTableMetrics = {
+  registrySnapshotMs: number;
+  manifestRegistryMs: number;
   startupPlanMs: number;
+  ownerMapsMs: number;
+  totalMs: number;
+  indexPluginCount: number;
+  manifestPluginCount: number;
   startupPluginCount: number;
   deferredChannelPluginCount: number;
 };
 
 export type PluginLookUpTable = PluginMetadataSnapshot & {
-  startup: GatewayStartupPluginPlan;
-  metrics: PluginLookUpTableMetrics;
+  startup: PluginLookUpTableStartupPlan;
+  metrics: PluginMetadataSnapshot["metrics"] &
+    Pick<
+      PluginLookUpTableMetrics,
+      "startupPlanMs" | "startupPluginCount" | "deferredChannelPluginCount"
+    >;
 };
 
 export type LoadPluginLookUpTableParams = {

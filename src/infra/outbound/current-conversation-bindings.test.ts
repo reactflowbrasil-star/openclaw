@@ -5,13 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setActivePluginRegistry } from "../../plugins/runtime.js";
-import type { DB as OpenClawStateKyselyDatabase } from "../../state/openclaw-state-db.generated.js";
-import {
-  closeOpenClawStateDatabaseForTest,
-  runOpenClawStateWriteTransaction,
-} from "../../state/openclaw-state-db.js";
 import { createTestRegistry } from "../../test-utils/channel-plugins.js";
-import { executeSqliteQuerySync, getNodeSqliteKysely } from "../kysely-sync.js";
 import {
   testing,
   bindGenericCurrentConversation,
@@ -22,11 +16,6 @@ import {
   unbindGenericCurrentConversationBindings,
 } from "./current-conversation-bindings.js";
 import type { SessionBindingRecord } from "./session-binding.types.js";
-
-type CurrentConversationBindingDatabase = Pick<
-  OpenClawStateKyselyDatabase,
-  "current_conversation_bindings"
->;
 
 function expectSessionBinding(bound: SessionBindingRecord | null): SessionBindingRecord {
   if (bound === null) {
@@ -54,40 +43,6 @@ function expectBindingMetadata(
   for (const [key, value] of Object.entries(expected)) {
     expect(metadata?.[key]).toEqual(value);
   }
-}
-
-function buildConversationKey(ref: SessionBindingRecord["conversation"]): string {
-  return [ref.channel, ref.accountId, ref.parentConversationId ?? "", ref.conversationId].join(
-    "\u241f",
-  );
-}
-
-function seedPersistedBinding(record: SessionBindingRecord): void {
-  runOpenClawStateWriteTransaction(({ db }) => {
-    const bindingDb = getNodeSqliteKysely<CurrentConversationBindingDatabase>(db);
-    executeSqliteQuerySync(
-      db,
-      bindingDb.insertInto("current_conversation_bindings").values({
-        binding_key: buildConversationKey(record.conversation),
-        binding_id: record.bindingId,
-        target_agent_id: "codex",
-        target_session_id: null,
-        target_session_key: record.targetSessionKey,
-        channel: record.conversation.channel,
-        account_id: record.conversation.accountId,
-        conversation_kind: "current",
-        parent_conversation_id: record.conversation.parentConversationId ?? null,
-        conversation_id: record.conversation.conversationId,
-        target_kind: record.targetKind,
-        status: record.status,
-        bound_at: record.boundAt,
-        expires_at: record.expiresAt ?? null,
-        metadata_json: record.metadata ? JSON.stringify(record.metadata) : null,
-        record_json: JSON.stringify(record),
-        updated_at: record.boundAt,
-      }),
-    );
-  });
 }
 
 function setMinimalCurrentConversationRegistry(): void {
@@ -127,7 +82,6 @@ describe("generic current-conversation bindings", () => {
     testing.resetCurrentConversationBindingsForTests({
       deletePersistedFile: true,
     });
-    closeOpenClawStateDatabaseForTest();
     if (previousStateDir == null) {
       delete process.env.OPENCLAW_STATE_DIR;
     } else {
@@ -201,21 +155,31 @@ describe("generic current-conversation bindings", () => {
   });
 
   it("normalizes persisted target session keys on reload", async () => {
-    seedPersistedBinding({
-      bindingId: "generic:workspace\u241fdefault\u241f\u241fuser:U123",
-      targetSessionKey: " agent:codex:acp:workspace-dm ",
-      targetKind: "session",
-      conversation: {
-        channel: "workspace",
-        accountId: "default",
-        conversationId: "user:U123",
-      },
-      status: "active",
-      boundAt: 1234,
-      metadata: {
-        label: "workspace-dm",
-      },
-    });
+    const filePath = testing.resolveBindingsFilePath();
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        bindings: [
+          {
+            bindingId: "generic:workspace\u241fdefault\u241f\u241fuser:U123",
+            targetSessionKey: " agent:codex:acp:workspace-dm ",
+            targetKind: "session",
+            conversation: {
+              channel: "workspace",
+              accountId: "default",
+              conversationId: "user:U123",
+            },
+            status: "active",
+            boundAt: 1234,
+            metadata: {
+              label: "workspace-dm",
+            },
+          },
+        ],
+      }),
+    );
 
     const resolved = resolveGenericCurrentConversationBinding({
       channel: "workspace",
@@ -273,22 +237,32 @@ describe("generic current-conversation bindings", () => {
   });
 
   it("migrates persisted legacy self-parent binding ids on load", async () => {
-    seedPersistedBinding({
-      bindingId: "generic:forum\u241fdefault\u241f6098642967\u241f6098642967",
-      targetSessionKey: "agent:codex:acp:forum-dm",
-      targetKind: "session",
-      conversation: {
-        channel: "forum",
-        accountId: "default",
-        conversationId: "6098642967",
-        parentConversationId: "6098642967",
-      },
-      status: "active",
-      boundAt: 1234,
-      metadata: {
-        label: "forum-dm",
-      },
-    });
+    const filePath = testing.resolveBindingsFilePath();
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        bindings: [
+          {
+            bindingId: "generic:forum\u241fdefault\u241f6098642967\u241f6098642967",
+            targetSessionKey: "agent:codex:acp:forum-dm",
+            targetKind: "session",
+            conversation: {
+              channel: "forum",
+              accountId: "default",
+              conversationId: "6098642967",
+              parentConversationId: "6098642967",
+            },
+            status: "active",
+            boundAt: 1234,
+            metadata: {
+              label: "forum-dm",
+            },
+          },
+        ],
+      }),
+    );
 
     const resolved = resolveGenericCurrentConversationBinding({
       channel: "forum",
@@ -354,19 +328,29 @@ describe("generic current-conversation bindings", () => {
   });
 
   it("drops persisted bindings with invalid expiration timestamps", async () => {
-    seedPersistedBinding({
-      bindingId: "generic:workspace\u241fdefault\u241f\u241fuser:U123",
-      targetSessionKey: "agent:codex:acp:workspace-dm",
-      targetKind: "session",
-      conversation: {
-        channel: "workspace",
-        accountId: "default",
-        conversationId: "user:U123",
-      },
-      status: "active",
-      boundAt: 1234,
-      expiresAt: 8_640_000_000_000_001,
-    });
+    const filePath = testing.resolveBindingsFilePath();
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        bindings: [
+          {
+            bindingId: "generic:workspace\u241fdefault\u241f\u241fuser:U123",
+            targetSessionKey: "agent:codex:acp:workspace-dm",
+            targetKind: "session",
+            conversation: {
+              channel: "workspace",
+              accountId: "default",
+              conversationId: "user:U123",
+            },
+            status: "active",
+            boundAt: 1234,
+            expiresAt: 8_640_000_000_000_001,
+          },
+        ],
+      }),
+    );
 
     expect(
       resolveGenericCurrentConversationBinding({

@@ -1266,10 +1266,6 @@ function createGoogleTransportStreamFn(kind: CanonicalGoogleTransportApi): Strea
         });
         stream.push({ type: "start", partial: output as never });
         let currentBlockIndex = -1;
-        const toolCallBlocksById = new Map<
-          string,
-          Extract<GoogleTransportContentBlock, { type: "toolCall" }>
-        >();
         const chunks =
           sse.firstChunk === undefined
             ? sse.chunks
@@ -1360,9 +1356,18 @@ function createGoogleTransportStreamFn(kind: CanonicalGoogleTransportApi): Strea
                   currentBlockIndex = -1;
                 }
                 const providedId = part.functionCall.id;
+                const isDuplicate = output.content.some(
+                  (block) => block.type === "toolCall" && block.id === providedId,
+                );
                 const existingToolCall =
-                  typeof providedId === "string" ? toolCallBlocksById.get(providedId) : undefined;
-                const isDuplicate = existingToolCall !== undefined;
+                  typeof providedId === "string"
+                    ? output.content.find(
+                        (
+                          block,
+                        ): block is Extract<GoogleTransportContentBlock, { type: "toolCall" }> =>
+                          block.type === "toolCall" && block.id === providedId,
+                      )
+                    : undefined;
                 const toolCallId =
                   providedId && !isDuplicate
                     ? providedId
@@ -1378,9 +1383,6 @@ function createGoogleTransportStreamFn(kind: CanonicalGoogleTransportApi): Strea
                   ),
                 };
                 output.content.push(toolCall);
-                if (!toolCallBlocksById.has(toolCall.id)) {
-                  toolCallBlocksById.set(toolCall.id, toolCall);
-                }
                 const blockIndex = output.content.length - 1;
                 stream.push({
                   type: "toolcall_start",

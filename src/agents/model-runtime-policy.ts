@@ -88,17 +88,6 @@ function parseProviderModelKey(key: string): { provider: string; modelId: string
   return provider && modelId ? { provider, modelId } : undefined;
 }
 
-function resolveEffectiveProvider(
-  provider: string | undefined,
-  modelId: string | undefined,
-): string | undefined {
-  const normalizedProvider = normalizeProviderId(provider ?? "");
-  if (normalizedProvider) {
-    return normalizedProvider;
-  }
-  return parseProviderModelKey(modelId?.trim() ?? "")?.provider;
-}
-
 function providerMatchesCaller(provider: string, callerProvider: string): boolean {
   return !callerProvider || provider === callerProvider;
 }
@@ -107,15 +96,11 @@ function resolvePolicyMatch(
   matches: AgentModelRuntimePolicyMatch[],
   callerProvider: string,
 ): AgentModelRuntimePolicyResolution {
-  const providerMatches = callerProvider
-    ? matches.filter((match) => match.provider === callerProvider)
-    : [];
-  const candidates = providerMatches.length > 0 ? providerMatches : matches;
-  const [first] = candidates;
+  const [first] = matches;
   if (!first) {
     return {};
   }
-  if (!callerProvider && candidates.some((match) => match.provider !== first.provider)) {
+  if (!callerProvider && matches.some((match) => match.provider !== first.provider)) {
     return { ambiguous: true };
   }
   return {
@@ -252,9 +237,6 @@ export function resolveModelRuntimePolicy(params: {
   agentId?: string;
   sessionKey?: string;
 }): ResolvedModelRuntimePolicy {
-  const callerProvider = normalizeProviderId(params.provider ?? "");
-  const effectiveProvider = resolveEffectiveProvider(params.provider, params.modelId);
-  const inferredMatchedProvider = callerProvider ? undefined : effectiveProvider;
   if (process.env.OPENCLAW_BUILD_PRIVATE_QA === "1") {
     const forcedRuntime = process.env.OPENCLAW_QA_FORCE_RUNTIME?.trim().toLowerCase();
     if (forcedRuntime === "openclaw" || forcedRuntime === "codex") {
@@ -262,44 +244,31 @@ export function resolveModelRuntimePolicy(params: {
     }
   }
 
-  const agentModelPolicy = resolveAgentModelEntryRuntimePolicy({
-    ...params,
-    provider: effectiveProvider,
-    matchKind: "exact",
-  });
+  const agentModelPolicy = resolveAgentModelEntryRuntimePolicy({ ...params, matchKind: "exact" });
   if (agentModelPolicy.ambiguous) {
     return {};
   }
   if (agentModelPolicy.policy) {
     return agentModelPolicy;
   }
-  const providerConfig = resolveProviderConfig(params.config, effectiveProvider);
+  const providerConfig = resolveProviderConfig(params.config, params.provider);
   const modelConfig = resolveModelConfig({
     providerConfig,
-    provider: effectiveProvider,
+    provider: params.provider,
     modelId: params.modelId,
   });
   if (hasRuntimePolicy(modelConfig?.agentRuntime)) {
-    return {
-      policy: modelConfig?.agentRuntime,
-      source: "model",
-      ...(inferredMatchedProvider ? { matchedProvider: inferredMatchedProvider } : {}),
-    };
+    return { policy: modelConfig?.agentRuntime, source: "model" };
   }
   const agentWildcardModelPolicy = resolveAgentModelEntryRuntimePolicy({
     ...params,
-    provider: effectiveProvider,
     matchKind: "provider-wildcard",
   });
   if (agentWildcardModelPolicy.policy) {
     return agentWildcardModelPolicy;
   }
   if (hasRuntimePolicy(providerConfig?.agentRuntime)) {
-    return {
-      policy: providerConfig?.agentRuntime,
-      source: "provider",
-      ...(inferredMatchedProvider ? { matchedProvider: inferredMatchedProvider } : {}),
-    };
+    return { policy: providerConfig?.agentRuntime, source: "provider" };
   }
   return {};
 }

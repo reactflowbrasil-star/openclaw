@@ -433,14 +433,6 @@ describe("channel-streaming", () => {
     ).toBe("✍️ Write: /tmp/demo/style.css");
     expect(
       formatChannelProgressDraftLine({
-        event: "item",
-        itemKind: "status",
-        title: "Fast",
-        summary: "💨Fast: auto-off(75s>=60s)",
-      }),
-    ).toBe("💨Fast: auto-off(75s>=60s)");
-    expect(
-      formatChannelProgressDraftLine({
         event: "patch",
         modified: ["/tmp/demo/index.html", "/tmp/demo/style.css"],
       }),
@@ -609,16 +601,16 @@ describe("channel-streaming", () => {
     expect(updated[0]).toMatchObject({
       id: "tool:call-1-output",
       kind: "command-output",
-      detail: "install dependencies",
+      detail: "completed",
       status: "completed",
-      text: "🛠️ install dependencies",
+      text: "🛠️ completed",
     });
     expect(
       formatChannelProgressDraftText({
         lines: updated,
         entry: { streaming: { progress: { label: false } } },
       }),
-    ).toBe("🛠️ install dependencies");
+    ).toBe("🛠️ completed");
 
     const recoveredItemLine = buildChannelProgressDraftLine({
       event: "item",
@@ -640,20 +632,19 @@ describe("channel-streaming", () => {
     if (!recoveredItemLine || !recoveredCommandLine) {
       throw new Error("expected recovered command progress lines");
     }
-    const recoveredUpdated = mergeChannelProgressDraftLine(
-      [recoveredItemLine],
-      recoveredCommandLine,
-      { maxLines: 4 },
-    );
-    expect(recoveredUpdated).toMatchObject([
+    expect(
+      mergeChannelProgressDraftLine([recoveredItemLine], recoveredCommandLine, {
+        maxLines: 4,
+      }),
+    ).toMatchObject([
       {
         id: "command-2",
         kind: "command-output",
+        detail: "completed",
         status: "completed",
-        text: "🛠️ Bash",
+        text: "🛠️ completed",
       },
     ]);
-    expect(recoveredUpdated[0]).not.toHaveProperty("detail");
   });
 
   it("starts progress drafts after five seconds or a second work event", async () => {

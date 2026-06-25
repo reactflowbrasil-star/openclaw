@@ -1,4 +1,3 @@
-import { isRecord } from "@openclaw/normalization-core/record-coerce";
 /**
  * Emits diagnostic model-call events around embedded-agent stream functions.
  */
@@ -35,6 +34,8 @@ import type {
   PluginHookModelCallStartedEvent,
 } from "../../../plugins/hook-types.js";
 import type { StreamFn } from "../../runtime/index.js";
+
+export { diagnosticErrorCategory };
 
 type ModelCallDiagnosticContext = {
   runId: string;
@@ -106,6 +107,10 @@ function assignRequestPayloadBytes(state: ModelCallObservationState, payload: un
   if (bytes !== undefined) {
     state.requestPayloadBytes = bytes;
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function utf8StringByteLength(value: string): number {

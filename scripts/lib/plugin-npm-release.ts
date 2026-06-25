@@ -186,23 +186,23 @@ export function parsePluginReleaseArgs(argv: string[]): ParsedPluginReleaseArgs 
       continue;
     }
     if (arg === "--plugins") {
-      selection = parsePluginReleaseSelection(readRequiredArgValue(argv, index, arg, true));
+      selection = parsePluginReleaseSelection(argv[index + 1]);
       pluginsFlagProvided = true;
       index += 1;
       continue;
     }
     if (arg === "--selection-mode") {
-      selectionMode = parsePluginReleaseSelectionMode(readRequiredArgValue(argv, index, arg));
+      selectionMode = parsePluginReleaseSelectionMode(argv[index + 1]);
       index += 1;
       continue;
     }
     if (arg === "--base-ref") {
-      baseRef = readRequiredArgValue(argv, index, arg);
+      baseRef = argv[index + 1];
       index += 1;
       continue;
     }
     if (arg === "--head-ref") {
-      headRef = readRequiredArgValue(argv, index, arg);
+      headRef = argv[index + 1];
       index += 1;
       continue;
     }
@@ -229,21 +229,6 @@ export function parsePluginReleaseArgs(argv: string[]): ParsedPluginReleaseArgs 
   }
 
   return { selection, selectionMode, pluginsFlagProvided, baseRef, headRef };
-}
-
-function readRequiredArgValue(
-  argv: string[],
-  index: number,
-  flag: string,
-  allowBlank = false,
-): string {
-  const value = argv[index + 1];
-  const missingValue =
-    value === undefined || value.startsWith("--") || (!allowBlank && value.trim() === "");
-  if (missingValue) {
-    throw new Error(`${flag} requires a value.`);
-  }
-  return value;
 }
 
 export function collectPublishablePluginPackageErrors(

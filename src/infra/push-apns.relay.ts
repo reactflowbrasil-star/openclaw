@@ -15,7 +15,6 @@ import { formatErrorMessage } from "./errors.js";
 import { normalizeHostname } from "./net/hostname.js";
 
 type ApnsRelayPushType = "alert" | "background";
-type ApnsRelayEnvironment = "production" | "sandbox";
 
 /** Resolved APNs relay endpoint and client timeout for gateway-originated sends. */
 export type ApnsRelayConfig = {
@@ -37,7 +36,7 @@ export type ApnsRelayPushResponse = {
   status: number;
   apnsId?: string;
   reason?: string;
-  environment?: ApnsRelayEnvironment;
+  environment: "production";
   tokenSuffix?: string;
 };
 
@@ -57,7 +56,6 @@ export type ApnsRelayRequestSender = (params: {
 
 /** Hosted APNs relay origin used only when registrations prove they were minted there. */
 export const DEFAULT_APNS_RELAY_BASE_URL = "https://ios-push-relay.openclaw.ai";
-export const DEFAULT_APNS_SANDBOX_RELAY_BASE_URL = "https://ios-push-relay-sandbox.openclaw.ai";
 const DEFAULT_APNS_RELAY_TIMEOUT_MS = 10_000;
 const GATEWAY_DEVICE_ID_HEADER = "x-openclaw-gateway-device-id";
 const GATEWAY_SIGNATURE_HEADER = "x-openclaw-gateway-signature";
@@ -101,14 +99,6 @@ function isLoopbackRelayHostname(hostname: string): boolean {
 
 function parseReason(value: unknown): string | undefined {
   return typeof value === "string" ? normalizeOptionalString(value) : undefined;
-}
-
-function parseRelayEnvironment(value: unknown): ApnsRelayEnvironment | undefined {
-  const normalized = typeof value === "string" ? normalizeLowercaseStringOrEmpty(value) : "";
-  if (normalized === "sandbox" || normalized === "production") {
-    return normalized;
-  }
-  return undefined;
 }
 
 /** Validate and canonicalize an APNs relay base URL for config and registration origins. */
@@ -179,13 +169,11 @@ export function resolveApnsRelayConfigFromEnv(
     };
   }
 
-  const hostedRelayBaseUrl =
-    normalizedRegistrationOrigin?.value === DEFAULT_APNS_RELAY_BASE_URL
+  const baseUrl =
+    explicitBaseUrl ??
+    (normalizedRegistrationOrigin?.value === DEFAULT_APNS_RELAY_BASE_URL
       ? DEFAULT_APNS_RELAY_BASE_URL
-      : normalizedRegistrationOrigin?.value === DEFAULT_APNS_SANDBOX_RELAY_BASE_URL
-        ? DEFAULT_APNS_SANDBOX_RELAY_BASE_URL
-        : undefined;
-  const baseUrl = explicitBaseUrl ?? hostedRelayBaseUrl;
+      : undefined);
   const baseUrlSource = envBaseUrl
     ? "OPENCLAW_APNS_RELAY_BASE_URL"
     : configBaseUrl
@@ -257,6 +245,7 @@ async function sendApnsRelayRequest(params: {
       ok: false,
       status: response.status,
       reason: "RelayRedirectNotAllowed",
+      environment: "production",
     };
   }
 
@@ -275,13 +264,12 @@ async function sendApnsRelayRequest(params: {
     typeof body.status === "number" && Number.isFinite(body.status)
       ? Math.trunc(body.status)
       : response.status;
-  const environment = parseRelayEnvironment(body.environment);
   return {
     ok: typeof body.ok === "boolean" ? body.ok : response.ok && status >= 200 && status < 300,
     status,
     apnsId: parseReason(body.apnsId),
     reason: parseReason(body.reason),
-    ...(environment ? { environment } : {}),
+    environment: "production",
     tokenSuffix: parseReason(body.tokenSuffix),
   };
 }

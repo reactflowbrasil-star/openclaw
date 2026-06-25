@@ -1,7 +1,10 @@
 // Session store facade coordinates reads, writes, maintenance, delivery metadata, and exports.
 import fs from "node:fs";
 import path from "node:path";
-import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import {
+  normalizeLowercaseStringOrEmpty,
+  normalizeOptionalString,
+} from "@openclaw/normalization-core/string-coerce";
 import type { MsgContext } from "../../auto-reply/templating.js";
 import { resolveStoredSessionOwnerAgentId } from "../../gateway/session-store-key.js";
 import { writeTextAtomic } from "../../infra/json-files.js";
@@ -24,13 +27,8 @@ import {
   pruneUnreferencedSessionArtifacts,
   type SessionUnreferencedArtifactSweepResult,
 } from "./disk-budget.js";
-import { extractGeneratedTranscriptSessionId } from "./generated-transcript-session-id.js";
 import { deriveSessionMetaPatch } from "./metadata.js";
-import {
-  resolveExplicitSessionFilePath,
-  resolveSessionFilePath,
-  resolveStorePath,
-} from "./paths.js";
+import { resolveSessionFilePath, resolveStorePath } from "./paths.js";
 import {
   ensureSessionStorePromptBlobsForPersistence,
   isSessionSkillPromptBlobReadable,
@@ -60,16 +58,16 @@ import {
 } from "./store-load.js";
 import {
   applyFileBackedSessionStoreMaintenance,
+  applyQuotaSuspensionTtlMaintenance,
   type SessionMaintenanceApplyReport,
 } from "./store-maintenance-operations.js";
 import { resolveMaintenanceConfig } from "./store-maintenance-runtime.js";
 import {
   capEntryCount,
   getActiveSessionMaintenanceWarning,
-  pruneStaleModelRunEntries,
   pruneStaleEntries,
+  type QuotaSuspensionMaintenanceResult,
   type ResolvedSessionMaintenanceConfig,
-  type ResolvedSessionMaintenanceConfigInput,
   type SessionMaintenanceWarning,
 } from "./store-maintenance.js";
 import { runExclusiveSessionStoreWrite } from "./store-writer.js";
@@ -86,6 +84,7 @@ export {
   drainSessionStoreWriterQueuesForTest,
   getSessionStoreWriterQueueSizeForTest,
 } from "./store-writer-state.js";
+export { withSessionStoreWriterForTest } from "./store-writer.js";
 export {
   loadSessionStore,
   readSessionEntries,
@@ -169,16 +168,11 @@ export {
   capEntryCount,
   getActiveSessionMaintenanceWarning,
   getSessionStoreCacheVersion,
-  pruneStaleModelRunEntries,
   pruneStaleEntries,
   resolveMaintenanceConfig,
 };
 export type { SessionMaintenanceApplyReport } from "./store-maintenance-operations.js";
-export type {
-  ResolvedSessionMaintenanceConfig,
-  ResolvedSessionMaintenanceConfigInput,
-  SessionMaintenanceWarning,
-};
+export type { ResolvedSessionMaintenanceConfig, SessionMaintenanceWarning };
 
 type SaveSessionStoreOptions = {
   /** Skip pruning, capping, and rotation (e.g. during one-time migrations). */
@@ -204,8 +198,6 @@ type SaveSessionStoreOptions = {
 };
 
 type UpdateSessionStoreOptions<T> = SaveSessionStoreOptions & {
-  /** Allow a nested mutation only when the caller already owns this store writer lane. */
-  reentrant?: boolean;
   /**
    * Specialized callers can prove their mutator made no changes through its result.
    * When true, the writer-owned object cache is restored and sessions.json is untouched.
@@ -234,8 +226,6 @@ type SessionEntryWorkflowOptions = {
 export type SessionLifecycleArtifactCleanupParams = {
   /** Session store to clean. */
   storePath: string;
-  /** Archive exact transcripts referenced by removed entries before the orphan marker scan. */
-  archiveRemovedEntryTranscripts?: boolean;
   /** Matches the persisted session-key segment after `agent:<id>:`. */
   sessionKeySegmentPrefix: string;
   /** Marker that identifies transcript artifacts owned by this lifecycle. */
@@ -770,20 +760,11 @@ function resolveLifecycleTranscriptPath(params: {
   sessionsDir: string;
 }): string | null {
   const sessionId = params.entry?.sessionId?.trim();
-  const sessionFile = params.entry?.sessionFile?.trim();
-  const generatedSessionId = extractGeneratedTranscriptSessionId(sessionFile);
-  if (sessionFile && (!sessionId || !generatedSessionId || generatedSessionId === sessionId)) {
-    try {
-      return resolveExplicitSessionFilePath(sessionFile, { sessionsDir: params.sessionsDir });
-    } catch {
-      return null;
-    }
-  }
   if (!sessionId) {
     return null;
   }
   try {
-    return resolveSessionFilePath(sessionId, undefined, { sessionsDir: params.sessionsDir });
+    return resolveSessionFilePath(sessionId, params.entry, { sessionsDir: params.sessionsDir });
   } catch {
     return null;
   }
@@ -1021,23 +1002,19 @@ export async function updateSessionStore<T>(
   mutator: (store: Record<string, SessionEntry>) => Promise<T> | T,
   opts?: UpdateSessionStoreOptions<T>,
 ): Promise<T> {
-  return await runExclusiveSessionStoreWrite(
-    storePath,
-    async () => {
-      const store = loadMutableSessionStoreForWriter(storePath);
-      const result = await mutator(store);
-      if (opts?.skipSaveWhenResult?.(result)) {
-        restoreUnchangedSessionStoreCache(storePath, store);
-        return result;
-      }
-      await saveSessionStoreUnlocked(storePath, store, {
-        ...opts,
-        singleEntryPersistence: opts?.resolveSingleEntryPersistence?.(result) ?? undefined,
-      });
+  return await runExclusiveSessionStoreWrite(storePath, async () => {
+    const store = loadMutableSessionStoreForWriter(storePath);
+    const result = await mutator(store);
+    if (opts?.skipSaveWhenResult?.(result)) {
+      restoreUnchangedSessionStoreCache(storePath, store);
       return result;
-    },
-    { reentrant: opts?.reentrant },
-  );
+    }
+    await saveSessionStoreUnlocked(storePath, store, {
+      ...opts,
+      singleEntryPersistence: opts?.resolveSingleEntryPersistence?.(result) ?? undefined,
+    });
+    return result;
+  });
 }
 
 function cloneSessionEntryProjectionSnapshot(
@@ -1063,6 +1040,9 @@ function resolveFreshestProjectedEntry(params: {
       continue;
     }
     keys.add(trimmed);
+    for (const match of findSessionStoreKeysIgnoreCase(params.store, trimmed)) {
+      keys.add(match);
+    }
   }
   for (const key of keys) {
     const entry = params.store[key];
@@ -1074,6 +1054,14 @@ function resolveFreshestProjectedEntry(params: {
     }
   }
   return freshest;
+}
+
+function findSessionStoreKeysIgnoreCase(
+  store: Record<string, SessionEntry>,
+  targetKey: string,
+): string[] {
+  const lowered = normalizeLowercaseStringOrEmpty(targetKey);
+  return Object.keys(store).filter((key) => normalizeLowercaseStringOrEmpty(key) === lowered);
 }
 
 function migrateSessionEntryProjectionTarget(params: {
@@ -1101,6 +1089,11 @@ function migrateSessionEntryProjectionTarget(params: {
     }
     if (trimmed !== params.target.primaryKey) {
       keysToDelete.add(trimmed);
+    }
+    for (const match of findSessionStoreKeysIgnoreCase(params.store, trimmed)) {
+      if (match !== params.target.primaryKey) {
+        keysToDelete.add(match);
+      }
     }
   }
   for (const key of keysToDelete) {
@@ -1541,7 +1534,6 @@ export async function cleanupSessionLifecycleArtifacts(
   const sessionsDir = path.dirname(storePath);
   const removedSessionFiles = new Map<string, string | undefined>();
   const removedTranscriptPaths: Array<{ sessionId: string; transcriptPath: string }> = [];
-  const archiveRemovedEntryTranscripts = params.archiveRemovedEntryTranscripts !== false;
   let removedEntries = 0;
   let archivedTranscriptArtifacts = 0;
 
@@ -1560,11 +1552,9 @@ export async function cleanupSessionLifecycleArtifacts(
           orphanTranscriptMinAgeMs: params.orphanTranscriptMinAgeMs,
         })
       ) {
-        if (archiveRemovedEntryTranscripts) {
-          rememberRemovedSessionFile(removedSessionFiles, entry);
-          if (entry.sessionId && transcriptPath && fs.existsSync(transcriptPath)) {
-            removedTranscriptPaths.push({ sessionId: entry.sessionId, transcriptPath });
-          }
+        rememberRemovedSessionFile(removedSessionFiles, entry);
+        if (entry.sessionId && transcriptPath && fs.existsSync(transcriptPath)) {
+          removedTranscriptPaths.push({ sessionId: entry.sessionId, transcriptPath });
         }
         delete store[sessionKey];
         removedEntries += 1;
@@ -1614,6 +1604,28 @@ export async function cleanupSessionLifecycleArtifacts(
         nowMs,
       })),
   };
+}
+
+export async function runQuotaSuspensionMaintenance(params: {
+  storePath: string;
+  now?: number;
+  ttlMs?: number;
+  log?: boolean;
+}): Promise<QuotaSuspensionMaintenanceResult> {
+  if (!fs.existsSync(params.storePath)) {
+    return { resumed: [], cleared: 0 };
+  }
+  return await runExclusiveSessionStoreWrite(params.storePath, async () => {
+    const store = loadMutableSessionStoreForWriter(params.storePath);
+    const result = applyQuotaSuspensionTtlMaintenance({
+      store,
+      now: params.now ?? Date.now(),
+      ttlMs: params.ttlMs,
+      log: params.log,
+    });
+    await saveSessionStoreUnlocked(params.storePath, store, { skipMaintenance: true });
+    return result;
+  });
 }
 
 function getErrorCode(error: unknown): string | null {
@@ -1790,29 +1802,18 @@ export async function applySessionStoreEntryPatch(params: {
   });
 }
 
-type SessionEntryPatchParams = SessionEntryWorkflowOptions & {
-  sessionKey: string;
-  fallbackEntry?: SessionEntry;
-  preserveActivity?: boolean;
-  requireWriteSuccess?: boolean;
-  replaceEntry?: boolean;
-  skipMaintenance?: boolean;
-  takeCacheOwnership?: boolean;
-  update: (
-    entry: SessionEntry,
-    context: { existingEntry?: SessionEntry },
-  ) => Promise<Partial<SessionEntry> | null> | Partial<SessionEntry> | null;
-};
-
 export async function patchSessionEntry(
-  params: SessionEntryPatchParams,
+  params: SessionEntryWorkflowOptions & {
+    sessionKey: string;
+    fallbackEntry?: SessionEntry;
+    preserveActivity?: boolean;
+    replaceEntry?: boolean;
+    update: (
+      entry: SessionEntry,
+      context: { existingEntry?: SessionEntry },
+    ) => Promise<Partial<SessionEntry> | null> | Partial<SessionEntry> | null;
+  },
 ): Promise<SessionEntry | null> {
-  return (await patchSessionEntryWithKey(params))?.entry ?? null;
-}
-
-export async function patchSessionEntryWithKey(
-  params: SessionEntryPatchParams,
-): Promise<{ sessionKey: string; entry: SessionEntry } | null> {
   const storePath = resolveSessionWorkflowStorePath(params);
   return await runExclusiveSessionStoreWrite(storePath, async () => {
     const store = loadMutableSessionStoreForWriter(storePath);
@@ -1825,27 +1826,22 @@ export async function patchSessionEntryWithKey(
       existingEntry: resolved.existing ? cloneSessionEntry(resolved.existing) : undefined,
     });
     if (!patch) {
-      return { sessionKey: resolved.normalizedKey, entry: existing };
+      return existing;
     }
     const next = params.replaceEntry
       ? cloneSessionEntry(patch as SessionEntry)
       : params.preserveActivity
         ? mergeSessionEntryPreserveActivity(existing, patch)
         : mergeSessionEntry(existing, patch);
-    return {
-      sessionKey: resolved.normalizedKey,
-      entry: await persistResolvedSessionEntry({
-        storePath,
-        store,
-        resolved,
-        next,
-        maintenanceConfig: params.maintenanceConfig,
-        requireWriteSuccess: params.requireWriteSuccess,
-        skipMaintenance: params.skipMaintenance,
-        takeCacheOwnership: params.takeCacheOwnership ?? true,
-        returnDetached: params.takeCacheOwnership !== true,
-      }),
-    };
+    return await persistResolvedSessionEntry({
+      storePath,
+      store,
+      resolved,
+      next,
+      maintenanceConfig: params.maintenanceConfig,
+      takeCacheOwnership: true,
+      returnDetached: true,
+    });
   });
 }
 

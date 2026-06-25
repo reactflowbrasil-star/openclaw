@@ -24,10 +24,7 @@ import { copyReplyPayloadMetadata } from "./reply-payload.js";
 import type { CommandSessionMetadataChange } from "./reply/command-session-metadata.js";
 import { dispatchReplyFromConfig } from "./reply/dispatch-from-config.js";
 import type { DispatchFromConfigResult } from "./reply/dispatch-from-config.types.js";
-import type {
-  InternalGetReplyFromConfig,
-  InternalGetReplyOptions,
-} from "./reply/get-reply.types.js";
+import type { GetReplyFromConfig } from "./reply/get-reply.types.js";
 import { finalizeInboundContext } from "./reply/inbound-context.js";
 import {
   createReplyDispatcher,
@@ -40,9 +37,7 @@ import type { ReplyDispatcher } from "./reply/reply-dispatcher.types.js";
 import { runReplyPayloadSendingHook } from "./reply/reply-payload-sending-hook.js";
 import { consumeReplyUsageState } from "./reply/reply-usage-state.js";
 import type { FinalizedMsgContext, MsgContext } from "./templating.js";
-import type { ReplyPayload } from "./types.js";
-
-type InternalDispatchReplyOptions = Omit<InternalGetReplyOptions, "onBlockReply">;
+import type { GetReplyOptions, ReplyPayload } from "./types.js";
 
 type ForegroundReplyFenceState = {
   generation: number;
@@ -65,9 +60,9 @@ const foregroundReplyFenceByKey = new Map<string, ForegroundReplyFenceState>();
 const replyPayloadSendingDispatchers = new WeakSet<ReplyDispatcher>();
 
 function applyRuntimeToolsAllow(
-  replyOptions: InternalDispatchReplyOptions | undefined,
+  replyOptions: Omit<GetReplyOptions, "onBlockReply"> | undefined,
   toolsAllow: string[] | undefined,
-): InternalDispatchReplyOptions | undefined {
+): Omit<GetReplyOptions, "onBlockReply"> | undefined {
   if (toolsAllow === undefined) {
     return replyOptions;
   }
@@ -382,9 +377,9 @@ function buildReplyPayloadSendingBeforeDeliver(
 }
 
 function bindReplyPayloadRunState(
-  replyOptions: InternalDispatchReplyOptions | undefined,
+  replyOptions: Omit<GetReplyOptions, "onBlockReply"> | undefined,
   runState: ReplyPayloadRunState,
-): InternalDispatchReplyOptions {
+): Omit<GetReplyOptions, "onBlockReply"> {
   const onAgentRunStart = replyOptions?.onAgentRunStart;
   return {
     ...replyOptions,
@@ -504,8 +499,8 @@ export async function dispatchInboundMessage(params: {
   cfg: OpenClawConfig;
   dispatcher: ReplyDispatcher;
   toolsAllow?: string[];
-  replyOptions?: InternalDispatchReplyOptions;
-  replyResolver?: InternalGetReplyFromConfig;
+  replyOptions?: Omit<GetReplyOptions, "onBlockReply">;
+  replyResolver?: GetReplyFromConfig;
   onSessionMetadataChanges?: (changes: CommandSessionMetadataChange[]) => void;
   replyPayloadRunState?: ReplyPayloadRunState;
 }): Promise<DispatchInboundResult> {
@@ -563,8 +558,8 @@ export async function dispatchInboundMessageWithBufferedDispatcher(params: {
   cfg: OpenClawConfig;
   dispatcherOptions: ReplyDispatcherWithTypingOptions;
   toolsAllow?: string[];
-  replyOptions?: InternalDispatchReplyOptions;
-  replyResolver?: InternalGetReplyFromConfig;
+  replyOptions?: Omit<GetReplyOptions, "onBlockReply">;
+  replyResolver?: GetReplyFromConfig;
   onSessionMetadataChanges?: (changes: CommandSessionMetadataChange[]) => void;
 }): Promise<DispatchInboundResult> {
   const finalized = finalizeInboundContext(params.ctx);
@@ -665,8 +660,8 @@ export async function dispatchInboundMessageWithDispatcher(params: {
   cfg: OpenClawConfig;
   dispatcherOptions: ReplyDispatcherOptions;
   toolsAllow?: string[];
-  replyOptions?: InternalDispatchReplyOptions;
-  replyResolver?: InternalGetReplyFromConfig;
+  replyOptions?: Omit<GetReplyOptions, "onBlockReply">;
+  replyResolver?: GetReplyFromConfig;
 }): Promise<DispatchInboundResult> {
   const silentReplyContext = resolveDispatcherSilentReplyContext(params.ctx, params.cfg);
   const replyPayloadRunState = {

@@ -7,14 +7,14 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { clearMemoryEmbeddingProviders } from "./memory-embedding-providers.js";
 import {
-  clearMemoryPluginState,
+  resetMemoryPluginState,
   getMemoryCapabilityRegistration,
   getMemoryRuntime,
 } from "./memory-state.js";
 import { createPluginRecord } from "./status.test-helpers.js";
 
 afterEach(() => {
-  clearMemoryPluginState();
+  resetMemoryPluginState();
   clearMemoryEmbeddingProviders();
 });
 

@@ -81,7 +81,6 @@ export async function emitReachableGatewayAuthDiagnostic(params: {
   timeoutMs?: number;
   token?: string;
   password?: string;
-  localPortOverride?: number;
   json?: boolean;
 }): Promise<boolean> {
   if (!isGatewayHealthAuthUnavailableError(params.error)) {
@@ -91,7 +90,6 @@ export async function emitReachableGatewayAuthDiagnostic(params: {
     config: params.config,
     token: params.token,
     password: params.password,
-    localPortOverride: params.localPortOverride,
   });
   const probe = await probeGatewayStatus({
     url: details.url,
@@ -691,7 +689,6 @@ export async function healthCommand(
     config?: OpenClawConfig;
     token?: string;
     password?: string;
-    localPortOverride?: number;
   },
   runtime: RuntimeEnv,
 ) {
@@ -713,7 +710,6 @@ export async function healthCommand(
           config: cfg,
           token: opts.token,
           password: opts.password,
-          localPortOverride: opts.localPortOverride,
         }),
     );
   } catch (error) {
@@ -725,7 +721,6 @@ export async function healthCommand(
         timeoutMs: opts.timeoutMs,
         token: opts.token,
         password: opts.password,
-        localPortOverride: opts.localPortOverride,
         json: opts.json,
       })
     ) {
@@ -753,10 +748,7 @@ export async function healthCommand(
     const debugEnabled = isTruthyEnvValue(process.env.OPENCLAW_DEBUG_HEALTH);
     const rich = isRich();
     if (opts.verbose) {
-      const details = buildGatewayConnectionDetails({
-        config: cfg,
-        localPortOverride: opts.localPortOverride,
-      });
+      const details = buildGatewayConnectionDetails({ config: cfg });
       logGatewayConnectionDetails({
         runtime,
         info,

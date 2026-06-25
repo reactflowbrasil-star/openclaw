@@ -12,11 +12,6 @@ import {
 } from "./public-surface-runtime.js";
 
 const tempDirs: string[] = [];
-const noBundledPluginOverrideEnv = {
-  ...process.env,
-  OPENCLAW_BUNDLED_PLUGINS_DIR: undefined,
-  OPENCLAW_DISABLE_BUNDLED_PLUGINS: undefined,
-} satisfies NodeJS.ProcessEnv;
 
 afterEach(() => {
   for (const tempDir of tempDirs.splice(0)) {
@@ -117,7 +112,6 @@ describe("bundled plugin public surface runtime", () => {
         bundledPluginsDirMode: "auto",
         dirName: "demo",
         artifactBasename: "api.js",
-        env: noBundledPluginOverrideEnv,
       }),
     ).toBe(sourceModulePath);
   });

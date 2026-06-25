@@ -34,24 +34,6 @@ type Options = {
   quiet: boolean;
 };
 
-const VALUE_FLAGS = new Set([
-  "--iters",
-  "--batches",
-  "--snap-dir",
-  "--mode",
-  "--max-rss-growth-mb",
-  "--max-tracked-retention",
-  "--scope-bytes",
-]);
-
-function readValue(raw: string | undefined, flag: string): string {
-  const value = raw?.trim() ?? "";
-  if (!value || value.startsWith("-")) {
-    fail(`${flag} requires a value`);
-  }
-  return value;
-}
-
 function parseArgs(argv: string[]): Options {
   const opts: Options = {
     iters: 50,
@@ -63,16 +45,9 @@ function parseArgs(argv: string[]): Options {
     scopeBytes: 2_000_000,
     quiet: false,
   };
-  const seenValueFlags = new Set<string>();
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = argv[i + 1];
-    if (VALUE_FLAGS.has(arg)) {
-      if (seenValueFlags.has(arg)) {
-        fail(`${arg} was provided more than once`);
-      }
-      seenValueFlags.add(arg);
-    }
     switch (arg) {
       case "--iters":
         opts.iters = parsePositiveInt(next, arg);
@@ -83,18 +58,17 @@ function parseArgs(argv: string[]): Options {
         i += 1;
         break;
       case "--snap-dir":
-        opts.snapDir = readValue(next, arg);
+        opts.snapDir = next ?? opts.snapDir;
         i += 1;
         break;
-      case "--mode": {
-        const mode = readValue(next, arg);
+      case "--mode":
         if (
-          mode === "production" ||
-          mode === "closure-extracted" ||
-          mode === "closure-inline" ||
-          mode === "synthetic-leak"
+          next === "production" ||
+          next === "closure-extracted" ||
+          next === "closure-inline" ||
+          next === "synthetic-leak"
         ) {
-          opts.mode = mode;
+          opts.mode = next;
         } else {
           fail(
             `--mode must be one of: production, closure-extracted, closure-inline, synthetic-leak`,
@@ -102,7 +76,6 @@ function parseArgs(argv: string[]): Options {
         }
         i += 1;
         break;
-      }
       case "--max-rss-growth-mb":
         opts.maxRssGrowthMb = parseNonNegativeInt(next, arg);
         i += 1;
@@ -158,9 +131,6 @@ function parseStrictInt(
   label: "positive" | "non-negative",
 ): number {
   const text = (raw ?? "").trim();
-  if (!text || text.startsWith("-")) {
-    fail(`${flag} requires a value`);
-  }
   if (!/^\d+$/u.test(text)) {
     fail(`${flag} must be a ${label} integer`);
   }

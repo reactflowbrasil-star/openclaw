@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installWebAutoReplyUnitTestHooks, makeSessionStore } from "./auto-reply.test-harness.js";
 import { buildMentionConfig } from "./auto-reply/mentions.js";
 import { createEchoTracker } from "./auto-reply/monitor/echo.js";
+import { awaitBackgroundTasks } from "./auto-reply/monitor/last-route.js";
 import { createWebOnMessageHandler } from "./auto-reply/monitor/on-message.js";
 import { createTestWebInboundMessage } from "./inbound/test-message.test-helper.js";
 
@@ -133,8 +134,7 @@ describe("web auto-reply last-route", () => {
       }),
     );
 
-    await Promise.allSettled(backgroundTasks);
-    backgroundTasks.clear();
+    await awaitBackgroundTasks(backgroundTasks);
 
     expect(updateLastRouteInBackgroundMock).toHaveBeenCalledTimes(1);
     const updateParams = updateLastRouteInBackgroundMock.mock.calls.at(0)?.[0] as
@@ -211,8 +211,7 @@ describe("web auto-reply last-route", () => {
       }),
     );
 
-    await Promise.allSettled(backgroundTasks);
-    backgroundTasks.clear();
+    await awaitBackgroundTasks(backgroundTasks);
 
     expect(updateLastRouteInBackgroundMock).toHaveBeenCalledTimes(1);
     const updateParams = updateLastRouteInBackgroundMock.mock.calls.at(0)?.[0] as

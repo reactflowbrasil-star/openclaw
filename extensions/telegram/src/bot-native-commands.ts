@@ -1,5 +1,6 @@
 // Telegram plugin module implements bot native commands behavior.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { Bot, Context } from "grammy";
 import {
   loadModelCatalog,
@@ -12,13 +13,11 @@ import { resolveNativeCommandSessionTargets } from "openclaw/plugin-sdk/command-
 import {
   buildCommandTextFromArgs,
   findCommandByNativeName,
-  formatFastModeCurrentStatus,
   formatCommandArgMenuTitle,
   listNativeCommandSpecs,
   listNativeCommandSpecsForConfig,
   parseCommandArgs,
   resolveCommandArgMenu,
-  resolveFastModeState,
   resolveStoredModelOverride,
   type CommandArgs,
 } from "openclaw/plugin-sdk/command-auth-native";
@@ -39,11 +38,12 @@ import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { getChildLogger } from "openclaw/plugin-sdk/runtime-env";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import {
-  getSessionEntry,
+  loadSessionStore,
+  resolveAndPersistSessionFile,
+  resolveSessionStoreEntry,
+  resolveSessionTranscriptPathInDir,
   resolveStorePath,
-  type SessionEntry,
 } from "openclaw/plugin-sdk/session-store-runtime";
-import { resolveSessionTranscriptLegacyFileTarget } from "openclaw/plugin-sdk/session-transcript-runtime";
 import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalString,
@@ -121,7 +121,6 @@ type TelegramNativeReplyChannelData = {
   buttons?: TelegramInlineButtons;
   pin?: boolean;
 };
-type FastModeState = ReturnType<typeof resolveFastModeState>;
 type TelegramResolvedGroupConfig = {
   groupConfig?: TelegramGroupConfig | TelegramDirectConfig;
   topicConfig?: TelegramTopicConfig;
@@ -148,25 +147,6 @@ type TelegramNativeCommandThreadContext = {
   threadSpec: ReturnType<typeof resolveTelegramThreadSpec>;
   threadParams: ReturnType<typeof buildTelegramThreadParams>;
 };
-
-function buildTelegramCommandMenuModelContext(params: {
-  provider: string;
-  model: string;
-  thinkingLevel?: string;
-  fastMode?: SessionEntry["fastMode"];
-}): {
-  provider: string;
-  model: string;
-  thinkingLevel?: string;
-  fastMode?: SessionEntry["fastMode"];
-} {
-  return {
-    provider: params.provider,
-    model: params.model,
-    ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : {}),
-    ...(params.fastMode !== undefined ? { fastMode: params.fastMode } : {}),
-  };
-}
 
 let telegramNativeCommandDeliveryRuntimePromise:
   | Promise<typeof import("./bot-native-commands.delivery.runtime.js")>
@@ -198,7 +178,7 @@ function resolveTelegramProgressPlaceholder(command: {
   return text ? text : null;
 }
 
-async function resolveTelegramCommandTranscriptContext(params: {
+async function resolveTelegramCommandSessionFile(params: {
   cfg: OpenClawConfig;
   agentId: string;
   sessionKey: string;
@@ -210,23 +190,29 @@ async function resolveTelegramCommandTranscriptContext(params: {
   }
   try {
     const storePath = resolveStorePath(params.cfg.session?.store, { agentId: params.agentId });
-    const entry = getSessionEntry({
-      agentId: params.agentId,
-      sessionKey,
-      storePath,
-    });
-    const sessionId = entry?.sessionId?.trim() || randomUUID();
-    const authProfileId = normalizeOptionalString(entry?.authProfileOverride);
-    const target = await resolveSessionTranscriptLegacyFileTarget({
-      agentId: params.agentId,
+    const store = loadSessionStore(storePath);
+    const resolved = resolveSessionStoreEntry({ store, sessionKey });
+    const sessionId = resolved.existing?.sessionId?.trim() || randomUUID();
+    const authProfileId = normalizeOptionalString(resolved.existing?.authProfileOverride);
+    const sessionsDir = path.dirname(storePath);
+    const fallbackSessionFile = resolveSessionTranscriptPathInDir(
       sessionId,
-      sessionKey,
+      sessionsDir,
+      params.threadId,
+    );
+    const persisted = await resolveAndPersistSessionFile({
+      sessionId,
+      sessionKey: resolved.normalizedKey,
+      sessionStore: store,
       storePath,
-      ...(params.threadId !== undefined ? { threadId: params.threadId } : {}),
+      sessionEntry: resolved.existing,
+      agentId: params.agentId,
+      sessionsDir,
+      fallbackSessionFile,
     });
     return {
       sessionId,
-      sessionFile: target.sessionFile,
+      sessionFile: persisted.sessionFile,
       ...(authProfileId ? { authProfileId } : {}),
     };
   } catch {
@@ -238,12 +224,7 @@ function resolveTelegramCommandMenuModelContext(params: {
   cfg: OpenClawConfig;
   agentId: string;
   sessionKey: string;
-}): {
-  provider?: string;
-  model?: string;
-  thinkingLevel?: string;
-  fastMode?: SessionEntry["fastMode"];
-} {
+}): { provider?: string; model?: string; thinkingLevel?: string } {
   if (!params.sessionKey.trim()) {
     return {};
   }
@@ -253,30 +234,28 @@ function resolveTelegramCommandMenuModelContext(params: {
       cfg: params.cfg,
       agentId: params.agentId,
     });
-    const entry = getSessionEntry({ storePath, sessionKey: params.sessionKey });
+    const store = loadSessionStore(storePath);
+    const entry = resolveSessionStoreEntry({ store, sessionKey: params.sessionKey }).existing;
     const thinkingLevel = normalizeOptionalString(entry?.thinkingLevel);
-    const fastMode = entry?.fastMode;
     if (entry?.modelOverrideSource === "auto" && normalizeOptionalString(entry.modelOverride)) {
-      return buildTelegramCommandMenuModelContext({
+      return {
         provider: defaultModel.provider,
         model: defaultModel.model,
         ...(thinkingLevel ? { thinkingLevel } : {}),
-        ...(fastMode !== undefined ? { fastMode } : {}),
-      });
+      };
     }
     const override = resolveStoredModelOverride({
       sessionEntry: entry,
-      loadSessionEntry: (sessionKey) => getSessionEntry({ storePath, sessionKey }),
+      sessionStore: store,
       sessionKey: params.sessionKey,
       defaultProvider: defaultModel.provider,
     });
     if (override?.model) {
-      return buildTelegramCommandMenuModelContext({
+      return {
         provider: override.provider || defaultModel.provider,
         model: override.model,
         ...(thinkingLevel ? { thinkingLevel } : {}),
-        ...(fastMode !== undefined ? { fastMode } : {}),
-      });
+      };
     }
     const provider =
       normalizeOptionalString(entry?.providerOverride) ??
@@ -287,90 +266,9 @@ function resolveTelegramCommandMenuModelContext(params: {
       ...(provider ? { provider } : {}),
       ...(model ? { model } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
-      ...(fastMode !== undefined ? { fastMode } : {}),
     };
   } catch {
     return {};
-  }
-}
-
-function resolveTelegramFastCommandModelContext(params: {
-  cfg: OpenClawConfig;
-  agentId: string;
-  sessionKey: string;
-}): {
-  provider?: string;
-  model?: string;
-} {
-  const defaultModel = resolveDefaultModelForAgent({
-    cfg: params.cfg,
-    agentId: params.agentId,
-  });
-  const fallback = () => ({
-    provider: defaultModel.provider,
-    model: defaultModel.model,
-  });
-  if (!params.sessionKey.trim()) {
-    return fallback();
-  }
-  try {
-    const storePath = resolveStorePath(params.cfg.session?.store, { agentId: params.agentId });
-    const entry = getSessionEntry({ storePath, sessionKey: params.sessionKey });
-    if (entry?.modelOverrideSource === "auto" && normalizeOptionalString(entry.modelOverride)) {
-      return fallback();
-    }
-    const override = resolveStoredModelOverride({
-      sessionEntry: entry,
-      loadSessionEntry: (sessionKey) => getSessionEntry({ storePath, sessionKey }),
-      sessionKey: params.sessionKey,
-      defaultProvider: defaultModel.provider,
-    });
-    return {
-      provider: override?.provider ?? defaultModel.provider,
-      model: override?.model ?? defaultModel.model,
-    };
-  } catch {
-    return fallback();
-  }
-}
-
-function resolveTelegramFastCommandState(params: {
-  cfg: OpenClawConfig;
-  agentId: string;
-  sessionKey: string;
-}): FastModeState {
-  const defaultModel = resolveDefaultModelForAgent({
-    cfg: params.cfg,
-    agentId: params.agentId,
-  });
-  const fallback = () =>
-    resolveFastModeState({
-      cfg: params.cfg,
-      provider: defaultModel.provider,
-      model: defaultModel.model,
-      agentId: params.agentId,
-    });
-  if (!params.sessionKey.trim()) {
-    return fallback();
-  }
-  try {
-    const storePath = resolveStorePath(params.cfg.session?.store, { agentId: params.agentId });
-    const entry = getSessionEntry({ storePath, sessionKey: params.sessionKey });
-    const modelContext = resolveTelegramFastCommandModelContext(params);
-    return resolveFastModeState({
-      cfg: params.cfg,
-      provider: modelContext.provider ?? defaultModel.provider,
-      model: modelContext.model ?? defaultModel.model,
-      agentId: params.agentId,
-      sessionEntry:
-        entry?.fastMode !== undefined
-          ? {
-              fastMode: entry.fastMode,
-            }
-          : undefined,
-    });
-  } catch {
-    return fallback();
   }
 }
 
@@ -419,30 +317,12 @@ function formatTelegramCommandArgMenuTitle(params: {
   command: NonNullable<ReturnType<typeof findCommandByNativeName>>;
   menu: NonNullable<ReturnType<typeof resolveCommandArgMenu>>;
   currentThinkingLevel?: string;
-  currentFastModeStatus?: string;
 }): string {
   const title = formatCommandArgMenuTitle({ command: params.command, menu: params.menu });
-  if (params.command.key === "think" && params.currentThinkingLevel) {
-    return `Current thinking level: ${params.currentThinkingLevel}.\n${title}`;
+  if (params.command.key !== "think" || !params.currentThinkingLevel) {
+    return title;
   }
-  if (params.command.key === "fast" && params.currentFastModeStatus) {
-    const options = params.menu.choices
-      .map((choice) => choice.label.trim())
-      .filter(Boolean)
-      .join(", ");
-    return options
-      ? `${params.currentFastModeStatus}\nOptions: ${options}.`
-      : params.currentFastModeStatus;
-  }
-  return title;
-}
-
-function resolveTelegramFastMenuCurrentStatus(params: { state: FastModeState }): string {
-  return formatFastModeCurrentStatus({
-    mode: params.state.mode,
-    source: params.state.source,
-    fastAutoOnSeconds: params.state.fastAutoOnSeconds,
-  });
+  return `Current thinking level: ${params.currentThinkingLevel}.\n${title}`;
 }
 
 function resolveTelegramNativeReplyChannelData(
@@ -1247,45 +1127,20 @@ export const registerTelegramNativeCommands = ({
           commandDefinition.args?.some(
             (arg) => typeof arg.choices === "function" && commandArgs?.values?.[arg.name] == null,
           );
-        const targetSessionKeyForMenu =
-          commandDefinition && menuNeedsModelContext ? await resolveTargetSessionKey() : "";
-        const fastCommandState =
-          commandDefinition?.key === "fast" && menuNeedsModelContext
-            ? resolveTelegramFastCommandState({
-                cfg: runtimeCfg,
-                agentId: route.agentId,
-                sessionKey: targetSessionKeyForMenu,
-              })
-            : undefined;
-        const fastMenuModelContext =
-          commandDefinition?.key === "fast" && menuNeedsModelContext
-            ? resolveTelegramFastCommandModelContext({
-                cfg: runtimeCfg,
-                agentId: route.agentId,
-                sessionKey: targetSessionKeyForMenu,
-              })
-            : undefined;
         const menuModelContext =
           commandDefinition && menuNeedsModelContext
-            ? (fastMenuModelContext ??
-              resolveTelegramCommandMenuModelContext({
+            ? resolveTelegramCommandMenuModelContext({
                 cfg: runtimeCfg,
                 agentId: route.agentId,
-                sessionKey: targetSessionKeyForMenu,
-              }))
+                sessionKey: await resolveTargetSessionKey(),
+              })
             : {};
-        // Native /think choices need live-discovery metadata; empty keeps config fallback.
-        const menuModelCatalog =
-          commandDefinition?.key === "think" && menuNeedsModelContext
-            ? await loadModelCatalog({ config: runtimeCfg })
-            : undefined;
         const menu = commandDefinition
           ? resolveCommandArgMenu({
               command: commandDefinition,
               args: commandArgs,
               cfg: runtimeCfg,
               ...menuModelContext,
-              ...(menuModelCatalog?.length ? { catalog: menuModelCatalog } : {}),
             })
           : null;
         if (menu && commandDefinition) {
@@ -1298,18 +1153,6 @@ export const registerTelegramNativeCommands = ({
                     cfg: runtimeCfg,
                     agentId: route.agentId,
                     ...menuModelContext,
-                  })
-                : undefined,
-            currentFastModeStatus:
-              commandDefinition.key === "fast"
-                ? resolveTelegramFastMenuCurrentStatus({
-                    state:
-                      fastCommandState ??
-                      resolveTelegramFastCommandState({
-                        cfg: runtimeCfg,
-                        agentId: route.agentId,
-                        sessionKey: targetSessionKeyForMenu,
-                      }),
                   })
                 : undefined,
           });
@@ -1621,7 +1464,7 @@ export const registerTelegramNativeCommands = ({
           }
         }
 
-        const transcriptContext = await resolveTelegramCommandTranscriptContext({
+        const sessionFileContext = await resolveTelegramCommandSessionFile({
           cfg: runtimeCfg,
           agentId: route.agentId,
           sessionKey: targetSessionKey,
@@ -1638,10 +1481,10 @@ export const registerTelegramNativeCommands = ({
             senderIsOwner,
             agentId: route.agentId,
             sessionKey: targetSessionKey,
-            sessionId: transcriptContext.sessionId,
-            sessionFile: transcriptContext.sessionFile,
+            sessionId: sessionFileContext.sessionId,
+            sessionFile: sessionFileContext.sessionFile,
             authProfileId:
-              transcriptContext.authProfileId ?? targetSessionEntry?.authProfileOverride,
+              sessionFileContext.authProfileId ?? targetSessionEntry?.authProfileOverride,
             commandBody,
             config: runtimeCfg,
             from,

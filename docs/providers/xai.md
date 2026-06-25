@@ -504,10 +504,9 @@ Legacy aliases still normalize to the canonical bundled ids:
       sign-in URL. xAI decides which accounts can receive OAuth API tokens, and
       the consent page may show Grok Build even though OpenClaw does not require
       the Grok Build app.
-    - OpenClaw does not currently expose the xAI multi-agent model family. xAI
-      serves these models through the Responses API, but they do not accept the
-      client-side or custom tools used by OpenClaw's shared agent loop. See the
-      [xAI multi-agent limitations](https://docs.x.ai/developers/model-capabilities/text/multi-agent#limitations).
+    - `grok-4.20-multi-agent-experimental-beta-0304` is not supported on the
+      normal xAI provider path because it requires a different upstream API
+      surface than the standard OpenClaw xAI transport.
     - xAI Realtime voice is not registered as an OpenClaw provider yet. It
       needs a different bidirectional voice session contract than batch STT or
       streaming transcription.
@@ -523,11 +522,7 @@ Legacy aliases still normalize to the canonical bundled ids:
       `agents.defaults.models["xai/<model>"].params.tool_stream` to `false` to
       disable it.
     - The bundled xAI wrapper strips unsupported strict tool-schema flags and
-      reasoning *effort* payload keys before sending native xAI requests. Only
-      `grok-4.3` / `grok-4.3-*` advertise configurable reasoning effort; all
-      other reasoning-capable xAI models still request
-      `include: ["reasoning.encrypted_content"]` so prior encrypted reasoning
-      can be replayed on follow-up turns.
+      reasoning payload keys before sending native xAI requests.
     - `web_search`, `x_search`, and `code_execution` are exposed as OpenClaw
       tools. OpenClaw enables the specific xAI built-in it needs inside each tool
       request instead of attaching all native tools to every chat turn.

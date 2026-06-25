@@ -18,17 +18,13 @@ function parseArgs(argv: string[]): ParsedArgs {
     const arg = argv[index];
     if (arg === "--max") {
       const next = argv[index + 1];
-      if (!next || !/^\d+$/u.test(next)) {
-        throw new Error("--max requires a positive integer");
+      if (!next || Number.isNaN(Number(next))) {
+        throw new Error("Missing/invalid --max value");
       }
       maxLines = Number(next);
-      if (!Number.isSafeInteger(maxLines) || maxLines <= 0) {
-        throw new Error("--max requires a positive integer");
-      }
       index++;
       continue;
     }
-    throw new Error(`Unknown argument: ${arg}`);
   }
 
   return { maxLines };
@@ -51,7 +47,7 @@ async function countLines(filePath: string): Promise<number> {
   return content.split("\n").length;
 }
 
-async function main(argv = process.argv.slice(2)): Promise<number> {
+async function main() {
   // Makes `... | head` safe.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code === "EPIPE") {
@@ -60,7 +56,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     throw error;
   });
 
-  const { maxLines } = parseArgs(argv);
+  const { maxLines } = parseArgs(process.argv.slice(2));
   const files = gitLsFilesAll()
     .filter((filePath) => existsSync(filePath))
     .filter((filePath) => filePath.endsWith(".ts") || filePath.endsWith(".tsx"));
@@ -74,7 +70,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     .toSorted((a, b) => b.lines - a.lines);
 
   if (!offenders.length) {
-    return 0;
+    return;
   }
 
   // Minimal, grep-friendly output.
@@ -82,15 +78,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     writeStdoutLine(`${offender.lines}\t${offender.filePath}`);
   }
 
-  return 1;
+  process.exitCode = 1;
 }
 
-try {
-  const exitCode = await main();
-  if (exitCode !== 0) {
-    process.exit(exitCode);
-  }
-} catch (error) {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
-}
+await main();

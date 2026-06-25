@@ -4,23 +4,20 @@
  * config-mutation, and runtime-config-snapshot.
  */
 
-import { loadSessionStore as loadSessionStoreImpl } from "../config/sessions/store-load.js";
-export {
-  getSessionEntry,
+import {
   listSessionEntries,
-  patchSessionEntry,
+  loadSessionEntry as getSessionEntry,
   readSessionUpdatedAt,
-  updateSessionStoreEntry,
-  upsertSessionEntry,
-} from "./session-store-runtime.js";
+} from "../config/sessions/session-accessor.js";
+import { loadSessionStore as loadSessionStoreImpl } from "../config/sessions/store-load.js";
 
 /**
  * @deprecated Use getSessionEntry/listSessionEntries for reads and
- * patchSessionEntry/upsertSessionEntry for writes. This whole-store helper is
- * kept only during the transition before SQLite migration. Callers must
- * migrate away from reading sessions.json directly.
+ * patchSessionEntry/upsertSessionEntry for writes. loadSessionStore keeps the
+ * legacy mutable whole-store shape and will remain a compatibility escape hatch.
  */
 export const loadSessionStore = loadSessionStoreImpl;
+export { getSessionEntry, listSessionEntries, readSessionUpdatedAt };
 
 export { resolveDefaultAgentId } from "../agents/agent-scope.js";
 export {
@@ -150,10 +147,13 @@ export type {
 } from "../config/types.js";
 export {
   clearSessionStoreCacheForTest,
+  patchSessionEntry,
   recordSessionMetaFromInbound,
   saveSessionStore,
   updateLastRoute,
   updateSessionStore,
+  updateSessionStoreEntry,
+  upsertSessionEntry,
   resolveSessionStoreEntry,
 } from "../config/sessions/store.js";
 export { resolveSessionKey } from "../config/sessions/session-key.js";

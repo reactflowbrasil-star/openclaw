@@ -8,24 +8,11 @@
  * validation, fetch, and structured response formatting.
  */
 
-import {
-  readProviderTextResponse,
-  readResponseTextLimited,
-} from "openclaw/plugin-sdk/provider-http";
-import { fetchWithSsrFGuard, type SsrFPolicy } from "openclaw/plugin-sdk/ssrf-runtime";
 import { formatErrorMessage } from "../utils/format.js";
 import { debugLog, debugError } from "../utils/log.js";
 
 const API_BASE = "https://api.sgroup.qq.com";
 const DEFAULT_TIMEOUT_MS = 30000;
-const CHANNEL_API_ERROR_BODY_LIMIT_BYTES = 8 * 1024;
-
-function resolveChannelApiSsrfPolicy(url: string): SsrFPolicy {
-  return {
-    hostnameAllowlist: [new URL(url).hostname],
-    allowRfc2544BenchmarkRange: true,
-  };
-}
 
 /**
  * Channel API call parameters.
@@ -187,16 +174,8 @@ export async function executeChannelApi(
     debugLog(`[qqbot-channel-api] >>> ${method} ${url} (timeout: ${DEFAULT_TIMEOUT_MS}ms)`);
 
     let res: Response;
-    let release: (() => Promise<void>) | undefined;
     try {
-      const guarded = await fetchWithSsrFGuard({
-        url,
-        init: fetchOptions,
-        auditContext: "qqbot-channel-api",
-        policy: resolveChannelApiSsrfPolicy(url),
-      });
-      res = guarded.response;
-      release = guarded.release;
+      res = await fetch(url, fetchOptions);
     } catch (err) {
       clearTimeout(timeoutId);
       if (err instanceof Error && err.name === "AbortError") {
@@ -215,53 +194,47 @@ export async function executeChannelApi(
       clearTimeout(timeoutId);
     }
 
-    try {
-      debugLog(`[qqbot-channel-api] <<< Status: ${res.status} ${res.statusText}`);
+    debugLog(`[qqbot-channel-api] <<< Status: ${res.status} ${res.statusText}`);
 
-      const rawBody = res.ok
-        ? await readProviderTextResponse(res, "QQ channel API response")
-        : await readResponseTextLimited(res, CHANNEL_API_ERROR_BODY_LIMIT_BYTES);
-      if (!rawBody || rawBody.trim() === "") {
-        if (res.ok) {
-          return json({ success: true, status: res.status, path: params.path });
-        }
-        return json({
-          error: `API returned ${res.status} ${res.statusText}`,
-          status: res.status,
-          path: params.path,
-        });
+    const rawBody = await res.text();
+    if (!rawBody || rawBody.trim() === "") {
+      if (res.ok) {
+        return json({ success: true, status: res.status, path: params.path });
       }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(rawBody);
-      } catch {
-        parsed = rawBody;
-      }
-
-      if (!res.ok) {
-        const errMsg =
-          typeof parsed === "object" && parsed && "message" in parsed
-            ? String((parsed as { message?: unknown }).message)
-            : `${res.status} ${res.statusText}`;
-        debugError(`[qqbot-channel-api] Error [${method} ${params.path}]: ${errMsg}`);
-        return json({
-          error: errMsg,
-          status: res.status,
-          path: params.path,
-          details: parsed,
-        });
-      }
-
       return json({
-        success: true,
+        error: `API returned ${res.status} ${res.statusText}`,
         status: res.status,
         path: params.path,
-        data: parsed,
       });
-    } finally {
-      await release?.();
     }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      parsed = rawBody;
+    }
+
+    if (!res.ok) {
+      const errMsg =
+        typeof parsed === "object" && parsed && "message" in parsed
+          ? String((parsed as { message?: unknown }).message)
+          : `${res.status} ${res.statusText}`;
+      debugError(`[qqbot-channel-api] Error [${method} ${params.path}]: ${errMsg}`);
+      return json({
+        error: errMsg,
+        status: res.status,
+        path: params.path,
+        details: parsed,
+      });
+    }
+
+    return json({
+      success: true,
+      status: res.status,
+      path: params.path,
+      data: parsed,
+    });
   } catch (err) {
     return json({
       error: formatErrorMessage(err),

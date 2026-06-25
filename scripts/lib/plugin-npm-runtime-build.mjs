@@ -297,38 +297,22 @@ export async function buildPluginNpmRuntime(params) {
   };
 }
 
-function usage() {
-  return "usage: node scripts/lib/plugin-npm-runtime-build.mjs <package-dir>";
-}
-
 function readPackageDirArg(argv) {
-  const args = argv[0] === "--" ? argv.slice(1) : argv;
-  const packageDir = args[0];
-  if (packageDir === "--help" || packageDir === "-h") {
-    return { help: true, packageDir: "" };
+  const packageDir = argv[0];
+  if (!packageDir || packageDir.startsWith("--")) {
+    throw new Error("usage: node scripts/lib/plugin-npm-runtime-build.mjs <package-dir>");
   }
-  if (!packageDir || packageDir.startsWith("-")) {
-    throw new Error(usage());
-  }
-  const extraArg = args[1];
-  if (extraArg) {
-    throw new Error(`unexpected plugin npm runtime build argument: ${extraArg}`);
-  }
-  return { packageDir };
+  return packageDir;
 }
 
 export function parseArgs(argv) {
-  return readPackageDirArg(argv);
+  const packageDir = readPackageDirArg(argv);
+  return { packageDir };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
-    const args = parseArgs(process.argv.slice(2));
-    if (args.help) {
-      console.log(usage());
-      process.exit(0);
-    }
-    const { packageDir } = args;
+    const { packageDir } = parseArgs(process.argv.slice(2));
     const result = await buildPluginNpmRuntime({ packageDir });
     if (result) {
       console.error(

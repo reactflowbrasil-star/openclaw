@@ -5,8 +5,9 @@ import { ErrorCodes } from "../../packages/gateway-protocol/src/index.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 
 const hoisted = vi.hoisted(() => ({
-  canonicalizeSessionEntryAliasesMock: vi.fn(),
+  updateSessionStoreMock: vi.fn(),
   listSessionsFromStoreMock: vi.fn(),
+  migrateAndPruneGatewaySessionStoreKeyMock: vi.fn(),
   resolveGatewaySessionStoreTargetWithStoreMock: vi.fn(),
   loadCombinedSessionStoreForGatewayMock: vi.fn(),
   listAgentIdsMock: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("../config/sessions.js", async () => {
     await vi.importActual<typeof import("../config/sessions.js")>("../config/sessions.js");
   return {
     ...actual,
-    canonicalizeSessionEntryAliases: hoisted.canonicalizeSessionEntryAliasesMock,
+    updateSessionStore: hoisted.updateSessionStoreMock,
   };
 });
 
@@ -36,6 +37,7 @@ vi.mock("./session-utils.js", async () => {
   return {
     ...actual,
     listSessionsFromStore: hoisted.listSessionsFromStoreMock,
+    migrateAndPruneGatewaySessionStoreKey: hoisted.migrateAndPruneGatewaySessionStoreKeyMock,
     resolveGatewaySessionStoreTargetWithStore:
       hoisted.resolveGatewaySessionStoreTargetWithStoreMock,
     loadCombinedSessionStoreForGateway: hoisted.loadCombinedSessionStoreForGatewayMock,
@@ -66,8 +68,9 @@ describe("resolveSessionKeyFromResolveParams", () => {
   };
 
   beforeEach(() => {
-    hoisted.canonicalizeSessionEntryAliasesMock.mockReset();
+    hoisted.updateSessionStoreMock.mockReset();
     hoisted.listSessionsFromStoreMock.mockReset();
+    hoisted.migrateAndPruneGatewaySessionStoreKeyMock.mockReset();
     hoisted.resolveGatewaySessionStoreTargetWithStoreMock.mockReset();
     hoisted.loadCombinedSessionStoreForGatewayMock.mockReset();
     hoisted.listAgentIdsMock.mockReset();
@@ -80,11 +83,12 @@ describe("resolveSessionKeyFromResolveParams", () => {
       storePath,
       store: targetStore,
     }));
-    hoisted.canonicalizeSessionEntryAliasesMock.mockImplementation(async () => {
-      targetStore[canonicalKey] = targetStore[legacyKey] ?? targetStore[canonicalKey];
-      delete targetStore[legacyKey];
-      return { canonicalKey, entry: targetStore[canonicalKey] };
-    });
+    hoisted.migrateAndPruneGatewaySessionStoreKeyMock.mockReturnValue({ primaryKey: canonicalKey });
+    hoisted.updateSessionStoreMock.mockImplementation(
+      async (_path: string, updater: (store: Record<string, SessionEntry>) => void) => {
+        updater(targetStore);
+      },
+    );
   });
 
   it("hides canonical keys that fail the spawnedBy visibility filter", async () => {
@@ -136,14 +140,10 @@ describe("resolveSessionKeyFromResolveParams", () => {
 
     await expectResolveToCanonicalKey({ key: canonicalKey, spawnedBy: "controller-1" });
 
-    expect(hoisted.canonicalizeSessionEntryAliasesMock).toHaveBeenCalledTimes(1);
-    expect(hoisted.canonicalizeSessionEntryAliasesMock).toHaveBeenCalledWith({
-      storePath,
-      target: {
-        canonicalKey,
-        storeKeys: [canonicalKey, legacyKey],
-      },
-    });
+    expect(hoisted.updateSessionStoreMock).toHaveBeenCalledTimes(1);
+    const updateSessionStoreCall = hoisted.updateSessionStoreMock.mock.calls[0];
+    expect(updateSessionStoreCall?.[0]).toBe(storePath);
+    expect(typeof updateSessionStoreCall?.[1]).toBe("function");
   });
 
   it("does not let allowMissing mask a deleted-agent error", async () => {

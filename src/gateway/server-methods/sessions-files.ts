@@ -604,9 +604,8 @@ async function loadSessionFiles(params: {
   await visitSessionMessagesAsync(
     {
       agentId,
-      sessionEntry: entry,
+      sessionFile: entry.sessionFile,
       sessionId: entry.sessionId,
-      sessionKey: canonicalKey,
       storePath,
     },
     (message) => collectTouchedFilesFromMessage(message, files),

@@ -3,7 +3,6 @@
 // Summarizes GitHub Actions run/job timings for CI analysis.
 import { execFileSync } from "node:child_process";
 import { parsePositiveInt } from "./lib/numeric-options.mjs";
-import { execPlainGh } from "./lib/plain-gh.mjs";
 
 const DEFAULT_GITHUB_REPOSITORY = "openclaw/openclaw";
 const RUN_JOBS_PAGE_SIZE = 20;
@@ -18,21 +17,16 @@ function parseJsonCommand(command, args, options = {}) {
   let lastError;
   for (let attempt = 0; attempt <= GH_JSON_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
-      const stdout =
-        command === "gh"
-          ? execPlainGh(args, {
-              encoding: "utf8",
-              ...options,
-            })
-          : execFileSync(command, args, {
-              encoding: "utf8",
-              ...options,
-            });
-      return JSON.parse(stdout);
+      return JSON.parse(
+        execFileSync(command, args, {
+          encoding: "utf8",
+          ...options,
+        }),
+      );
     } catch (error) {
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
-      const retryable = isRetryableGhJsonErrorMessage(message);
+      const retryable = /HTTP 5\d\d|Server Error|ETIMEDOUT|ECONNRESET|EAI_AGAIN/u.test(message);
       if (!retryable || attempt === GH_JSON_RETRY_DELAYS_MS.length) {
         throw error;
       }
@@ -40,12 +34,6 @@ function parseJsonCommand(command, args, options = {}) {
     }
   }
   throw lastError;
-}
-
-export function isRetryableGhJsonErrorMessage(message) {
-  return /HTTP 5\d\d|HTTP 429|Server Error|secondary rate limit|abuse detection|ETIMEDOUT|ECONNRESET|EAI_AGAIN/iu.test(
-    message,
-  );
 }
 
 function normalizeRunJob(job) {
@@ -222,7 +210,8 @@ export function selectLatestMainPushCiRun(runs, headSha = null) {
 }
 
 function getLatestCiRunId() {
-  const raw = execPlainGh(
+  const raw = execFileSync(
+    "gh",
     ["run", "list", "--branch", "main", "--workflow", "CI", "--limit", "1", "--json", "databaseId"],
     { encoding: "utf8" },
   );
@@ -245,7 +234,8 @@ function getRemoteMainSha() {
 
 function getLatestMainPushCiRunId() {
   const headSha = getRemoteMainSha();
-  const raw = execPlainGh(
+  const raw = execFileSync(
+    "gh",
     [
       "run",
       "list",
@@ -268,7 +258,8 @@ function getLatestMainPushCiRunId() {
 }
 
 function listRecentSuccessfulCiRuns(limit) {
-  const raw = execPlainGh(
+  const raw = execFileSync(
+    "gh",
     [
       "run",
       "list",
@@ -425,7 +416,7 @@ function consumePositiveIntFlag(args, index, flag) {
     return null;
   }
   const rawValue = args[index + 1];
-  if (!rawValue || rawValue.startsWith("-")) {
+  if (!rawValue || rawValue.startsWith("--")) {
     throw new Error(`${flag} requires a value`);
   }
   return {

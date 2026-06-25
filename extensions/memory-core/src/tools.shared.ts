@@ -113,25 +113,17 @@ export function buildMemorySearchUnavailableResult(
   },
 ) {
   const reason = (error ?? "memory search unavailable").trim() || "memory search unavailable";
-  const normalizedReason = normalizeLowercaseStringOrEmpty(reason);
-  const isQuotaError = /insufficient_quota|quota|429/.test(normalizedReason);
-  const isMissingNodeSqlite = /missing node:sqlite|no such built-?in module: node:sqlite/.test(
-    normalizedReason,
-  );
+  const isQuotaError = /insufficient_quota|quota|429/.test(normalizeLowercaseStringOrEmpty(reason));
   const warning =
     overrides?.warning ??
     (isQuotaError
       ? "Memory search is unavailable because the embedding provider quota is exhausted."
-      : isMissingNodeSqlite
-        ? "Memory search is unavailable because this OpenClaw Node runtime does not provide SQLite support."
-        : "Memory search is unavailable due to an embedding/provider error.");
+      : "Memory search is unavailable due to an embedding/provider error.");
   const action =
     overrides?.action ??
     (isQuotaError
       ? "Top up or switch embedding provider, then retry memory_search."
-      : isMissingNodeSqlite
-        ? "Run OpenClaw with a Node runtime that includes node:sqlite, then retry memory_search."
-        : "Check embedding provider configuration and retry memory_search.");
+      : "Check embedding provider configuration and retry memory_search.");
   return {
     results: [],
     disabled: true,

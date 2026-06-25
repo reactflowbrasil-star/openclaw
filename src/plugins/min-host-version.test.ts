@@ -4,6 +4,7 @@ import {
   checkMinHostVersion,
   MIN_HOST_VERSION_FORMAT,
   parseMinHostVersionRequirement,
+  validateMinHostVersion,
 } from "./min-host-version.js";
 
 const MIN_HOST_REQUIREMENT = {
@@ -39,7 +40,8 @@ function expectHostCheckResult(params: {
   ).toEqual(params.expected);
 }
 
-function expectInvalidHostCheck(minHostVersion: string | number) {
+function expectInvalidMinHostVersion(minHostVersion: string | number) {
+  expect(validateMinHostVersion(minHostVersion)).toBe(MIN_HOST_VERSION_FORMAT);
   expectHostCheckResult({
     currentVersion: "2026.3.22",
     minHostVersion,
@@ -53,6 +55,7 @@ function expectInvalidHostCheck(minHostVersion: string | number) {
 
 describe("min-host-version", () => {
   it("accepts empty metadata", () => {
+    expect(validateMinHostVersion(undefined)).toBeNull();
     expect(parseMinHostVersionRequirement(undefined)).toBeNull();
     expectValidHostCheck("2026.3.22");
   });
@@ -89,7 +92,7 @@ describe("min-host-version", () => {
   it.each(["2026.3.22", 123, ">=2026.3.22 garbage"] as const)(
     "rejects invalid floor syntax and host checks: %p",
     (minHostVersion) => {
-      expectInvalidHostCheck(minHostVersion);
+      expectInvalidMinHostVersion(minHostVersion);
     },
   );
 

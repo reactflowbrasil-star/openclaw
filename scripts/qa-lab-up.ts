@@ -33,9 +33,8 @@ Options:
 }
 
 function parseQaLabUpArgs(argv: readonly string[]) {
-  const args = argv[0] === "--" ? argv.slice(1) : argv;
   return parseArgs({
-    args: [...args],
+    args: [...argv],
     options,
     allowPositionals: false,
   }).values;
@@ -67,7 +66,7 @@ async function runQaLabUp(argv: readonly string[], deps: QaLabUpDeps = {}): Prom
   }
 
   const parsePort = (value: string | undefined, flag: string) => {
-    if (value === undefined) {
+    if (!value) {
       return undefined;
     }
     const parsed = parseStrictPositiveInteger(value);

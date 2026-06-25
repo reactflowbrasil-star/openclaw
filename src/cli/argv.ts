@@ -293,11 +293,10 @@ function consumeRootLogLevelToken(args: readonly string[], index: number): numbe
   return 0;
 }
 
-function splitRootOptionPrefix(argv: string[]): {
-  prefix: string[];
-  rootPrefix: string[];
-  remainingArgs: string[];
-} {
+export function normalizeRootNoColorArgv(
+  argv: string[],
+  options: NormalizeRootNoColorArgvOptions = {},
+): string[] {
   const prefix = argv.slice(0, 2);
   const args = argv.slice(2);
   let rootPrefixEnd = 0;
@@ -313,18 +312,9 @@ function splitRootOptionPrefix(argv: string[]): {
     rootPrefixEnd = index + consumed;
     index += consumed - 1;
   }
-  return {
-    prefix,
-    rootPrefix: args.slice(0, rootPrefixEnd),
-    remainingArgs: args.slice(rootPrefixEnd),
-  };
-}
 
-export function normalizeRootNoColorArgv(
-  argv: string[],
-  options: NormalizeRootNoColorArgvOptions = {},
-): string[] {
-  const { prefix, rootPrefix, remainingArgs } = splitRootOptionPrefix(argv);
+  const rootPrefix = args.slice(0, rootPrefixEnd);
+  const remainingArgs = args.slice(rootPrefixEnd);
   const movedNoColorArgs: string[] = [];
   const nextArgs: string[] = [];
   for (let index = 0; index < remainingArgs.length; index += 1) {
@@ -359,7 +349,24 @@ export function normalizeRootLogLevelArgv(
   argv: string[],
   options: NormalizeRootLogLevelArgvOptions = {},
 ): string[] {
-  const { prefix, rootPrefix, remainingArgs } = splitRootOptionPrefix(argv);
+  const prefix = argv.slice(0, 2);
+  const args = argv.slice(2);
+  let rootPrefixEnd = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!arg || arg === FLAG_TERMINATOR) {
+      break;
+    }
+    const consumed = consumeRootOptionToken(args, index);
+    if (consumed <= 0) {
+      break;
+    }
+    rootPrefixEnd = index + consumed;
+    index += consumed - 1;
+  }
+
+  const rootPrefix = args.slice(0, rootPrefixEnd);
+  const remainingArgs = args.slice(rootPrefixEnd);
   const movedLogLevelArgs: string[] = [];
   const nextArgs: string[] = [];
   for (let index = 0; index < remainingArgs.length; index += 1) {
@@ -396,7 +403,6 @@ export function normalizeRootLogLevelArgv(
 
 export function getFlagValue(argv: string[], name: string): string | null | undefined {
   const args = argv.slice(2);
-  let value: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === FLAG_TERMINATOR) {
@@ -404,22 +410,14 @@ export function getFlagValue(argv: string[], name: string): string | null | unde
     }
     if (arg === name) {
       const next = args[i + 1];
-      if (!isValueToken(next)) {
-        return null;
-      }
-      value = next;
-      i += 1;
-      continue;
+      return isValueToken(next) ? next : null;
     }
     if (arg.startsWith(`${name}=`)) {
-      const assigned = arg.slice(name.length + 1);
-      if (!assigned) {
-        return null;
-      }
-      value = assigned;
+      const value = arg.slice(name.length + 1);
+      return value ? value : null;
     }
   }
-  return value;
+  return undefined;
 }
 
 export function getVerboseFlag(argv: string[], options?: { includeDebug?: boolean }): boolean {
@@ -437,9 +435,7 @@ export function getPositiveIntFlagValue(argv: string[], name: string): number | 
   if (raw === null || raw === undefined) {
     return raw;
   }
-  // Keep absent distinct from present-but-invalid so route-first callers can
-  // defer invalid input to Commander instead of silently applying defaults.
-  return parsePositiveInt(raw) ?? null;
+  return parsePositiveInt(raw);
 }
 
 export function getCommandPathWithRootOptions(argv: string[], depth = 2): string[] {
@@ -611,4 +607,8 @@ export function shouldMigrateStateFromPath(path: string[]): boolean {
     return false;
   }
   return true;
+}
+
+export function shouldMigrateState(argv: string[]): boolean {
+  return shouldMigrateStateFromPath(getCommandPathWithRootOptions(argv, 2));
 }

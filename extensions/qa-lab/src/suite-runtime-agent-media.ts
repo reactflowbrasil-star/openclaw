@@ -89,22 +89,18 @@ async function resolveGeneratedImagePath(params: {
   const startedAt = Date.now();
   while (Date.now() - startedAt < params.timeoutMs) {
     if (params.env.mock) {
-      try {
-        const requests = await fetchJson<Array<{ allInputText?: string; toolOutput?: string }>>(
-          `${params.env.mock.baseUrl}/debug/requests`,
-        );
-        for (let index = requests.length - 1; index >= 0; index -= 1) {
-          const request = requests[index];
-          if (!(request.allInputText ?? "").includes(params.promptSnippet)) {
-            continue;
-          }
-          const mediaPath = extractMediaPathFromText(request.toolOutput);
-          if (mediaPath) {
-            return mediaPath;
-          }
+      const requests = await fetchJson<Array<{ allInputText?: string; toolOutput?: string }>>(
+        `${params.env.mock.baseUrl}/debug/requests`,
+      );
+      for (let index = requests.length - 1; index >= 0; index -= 1) {
+        const request = requests[index];
+        if (!(request.allInputText ?? "").includes(params.promptSnippet)) {
+          continue;
         }
-      } catch {
-        // The mock debug endpoint is best-effort; generated media files are the durable fallback.
+        const mediaPath = extractMediaPathFromText(request.toolOutput);
+        if (mediaPath) {
+          return mediaPath;
+        }
       }
     }
 

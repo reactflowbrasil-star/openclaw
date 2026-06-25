@@ -31,6 +31,7 @@ import {
   isJobEnabled,
   isJobDue,
   nextWakeAtMs,
+  recomputeNextRuns,
   recomputeNextRunsForMaintenance,
 } from "./jobs.js";
 import type {
@@ -86,7 +87,7 @@ function clearManualCronJobActive(
   state.activeManualRunJobIds.delete(jobId);
   clearCronJobActive(jobId, activeJobMarker);
   if (state.activeManualRunJobIds.size === 0) {
-    state.manualSetupTimeoutNotified = false;
+    state.manualSetupTimeoutRestartNotified = false;
   }
 }
 
@@ -98,11 +99,11 @@ function maybeNotifyManualIsolatedSetupTimeout(
     isolatedAgentSetupTimeout?: IsolatedAgentSetupTimeoutSignal;
   },
 ): boolean {
-  if (!result.isolatedAgentSetupTimeout || state.manualSetupTimeoutNotified) {
+  if (!result.isolatedAgentSetupTimeout || state.manualSetupTimeoutRestartNotified) {
     return false;
   }
   const notified = maybeNotifyIsolatedAgentSetupTimeout(state, result);
-  state.manualSetupTimeoutNotified ||= notified;
+  state.manualSetupTimeoutRestartNotified ||= notified;
   return notified;
 }
 
@@ -478,11 +479,12 @@ export async function listPage(state: CronServiceState, opts?: CronListPageOptio
 export async function add(state: CronServiceState, input: CronJobCreate) {
   return await locked(state, async () => {
     warnIfDisabled(state, "add");
-    await ensureLoaded(state, { skipRecompute: true });
+    await ensureLoaded(state);
     const job = createJob(state, input);
     state.store?.jobs.push(job);
 
-    recomputeNextRunsForMaintenance(state);
+    // Defensive: recompute all next-run times to ensure consistency
+    recomputeNextRuns(state);
 
     await persist(state);
     armTimer(state);
@@ -579,7 +581,7 @@ export async function update(state: CronServiceState, id: string, patch: CronJob
 export async function remove(state: CronServiceState, id: string) {
   return await locked(state, async () => {
     warnIfDisabled(state, "remove");
-    await ensureLoaded(state, { skipRecompute: true });
+    await ensureLoaded(state);
     const before = state.store?.jobs.length ?? 0;
     if (!state.store) {
       return { ok: false, removed: false } as const;
@@ -587,9 +589,6 @@ export async function remove(state: CronServiceState, id: string) {
     const removedJob = state.store.jobs.find((j) => j.id === id);
     state.store.jobs = state.store.jobs.filter((j) => j.id !== id);
     const removed = (state.store.jobs.length ?? 0) !== before;
-
-    recomputeNextRunsForMaintenance(state);
-
     await persist(state);
     armTimer(state);
     if (removed) {

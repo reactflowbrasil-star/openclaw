@@ -206,26 +206,13 @@ export async function getSessionsSpawnTool(opts: CreateOpenClawToolsOpts) {
       compact: async () => ({ ok: true, compacted: false }),
       ingest: async () => ({ ingested: false }),
     }),
-    forkSessionEntryFromParent: async () => ({
-      status: "forked",
-      fork: {
-        sessionId: "forked-session-id",
-        sessionFile: "/tmp/forked-session.jsonl",
-      },
-      parentEntry: {
-        sessionId: "parent-session-id",
-        updatedAt: Date.now(),
-      },
-      sessionEntry: {
-        sessionId: "forked-session-id",
-        sessionFile: "/tmp/forked-session.jsonl",
-        forkedFromParent: true,
-        updatedAt: Date.now(),
-      },
-      decision: {
-        status: "fork",
-        maxTokens: 100_000,
-      },
+    resolveParentForkDecision: async () => ({
+      status: "fork",
+      maxTokens: 100_000,
+    }),
+    forkSessionFromParent: async () => ({
+      sessionId: "forked-session-id",
+      sessionFile: "/tmp/forked-session.jsonl",
     }),
     updateSessionStore: async (_storePath, mutator) => mutator({}),
   });

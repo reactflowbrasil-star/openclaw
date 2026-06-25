@@ -9,7 +9,7 @@ import {
 } from "../config/model-input.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { emitFailoverEvent } from "../infra/diagnostic-events.js";
-import { formatErrorMessage, toErrorObject } from "../infra/errors.js";
+import { formatErrorMessage } from "../infra/errors.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { normalizePluginsConfig } from "../plugins/config-state.js";
 import { getCurrentPluginMetadataSnapshot } from "../plugins/current-plugin-metadata-snapshot.js";
@@ -168,7 +168,6 @@ export function isFallbackSummaryError(err: unknown): err is FallbackSummaryErro
 
 export type ModelFallbackRunOptions = {
   allowTransientCooldownProbe?: boolean;
-  isFinalFallbackAttempt?: boolean;
 };
 
 type ModelFallbackRuntimeContext = {
@@ -431,7 +430,7 @@ async function runFallbackAttempt<T>(params: {
     });
     if (classifiedError) {
       if (isTerminalAbort(params.abortSignal)) {
-        throw toErrorObject(classifiedError, "Non-Error thrown");
+        throw toLintErrorObject(classifiedError, "Non-Error thrown");
       }
       const preserveResultOnExhaustion =
         classification &&
@@ -521,7 +520,7 @@ async function resolveModelFallbackCandidateHarnessAuthPrecheck(
     params.model,
   );
   if (isCliProvider(params.provider, params.cfg)) {
-    return { skipsProviderAuthCooldown: true };
+    return { skipsProviderAuthCooldown: false };
   }
   const agentRuntimeOverride = normalizeOptionalAgentRuntimeId(agentHarnessRuntimeOverride);
   const harnessPolicy = resolveAgentHarnessPolicy({
@@ -540,9 +539,7 @@ async function resolveModelFallbackCandidateHarnessAuthPrecheck(
       ? "model"
       : harnessPolicy.runtimeSource;
   if (isCliAgentRuntime(agentRuntime, params.cfg)) {
-    // CLI runtimes own their transport/auth, so stale OpenClaw provider
-    // profile state must not block the candidate before the CLI starts.
-    return { skipsProviderAuthCooldown: true };
+    return { skipsProviderAuthCooldown: false };
   }
   if (agentRuntime === "openclaw") {
     return { skipsProviderAuthCooldown: false };
@@ -670,7 +667,7 @@ function throwFallbackFailureSummary(params: {
   agentDir?: string;
 }): never {
   if (params.attempts.length <= 1 && params.lastError) {
-    throw toErrorObject(params.lastError, "Non-Error thrown");
+    throw toLintErrorObject(params.lastError, "Non-Error thrown");
   }
 
   if (params.attribution?.sessionId) {
@@ -1658,10 +1655,7 @@ async function runWithModelFallbackInternal<T>(
       run: params.run,
       ...candidate,
       attempts,
-      options: {
-        ...runOptions,
-        isFinalFallbackAttempt: i + 1 === candidates.length,
-      },
+      options: runOptions,
       // Only the outer fallback loop knows another candidate remains. Carry
       // that fact through this attempt so the embedded runner does not freeze
       // the shared lane before the next candidate can run.
@@ -1946,3 +1940,17 @@ export async function runWithImageModelFallback<T>(params: {
   });
 }
 export { testing as __testing };
+
+function toLintErrorObject(value: unknown, fallbackMessage: string): Error {
+  if (value instanceof Error) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return new Error(value);
+  }
+  const error = new Error(fallbackMessage, { cause: value });
+  if ((typeof value === "object" && value !== null) || typeof value === "function") {
+    Object.assign(error, value);
+  }
+  return error;
+}

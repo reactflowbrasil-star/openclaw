@@ -143,9 +143,7 @@ export function stringFlag(flag, key, options = {}) {
         return null;
       }
       return {
-        flag,
         nextIndex: option.nextIndex,
-        repeatable: false,
         apply(target) {
           target[key] = option.value;
         },
@@ -163,9 +161,7 @@ export function stringListFlag(flag, key, options = {}) {
         return null;
       }
       return {
-        flag,
         nextIndex: option.nextIndex,
-        repeatable: true,
         apply(target) {
           target[key] ??= [];
           target[key].push(option.value);
@@ -175,7 +171,7 @@ export function stringListFlag(flag, key, options = {}) {
   };
 }
 
-function createAssignedValueFlag(flag, consumeOption) {
+function createAssignedValueFlag(consumeOption) {
   return {
     consume(argv, index, args) {
       const option = consumeOption(argv, index, args);
@@ -183,9 +179,7 @@ function createAssignedValueFlag(flag, consumeOption) {
         return null;
       }
       return {
-        flag,
         nextIndex: option.nextIndex,
-        repeatable: false,
         apply(target) {
           target[option.key] = option.value;
         },
@@ -196,7 +190,7 @@ function createAssignedValueFlag(flag, consumeOption) {
 
 /** Create a flag spec that parses and assigns a safe integer value. */
 export function intFlag(flag, key, options) {
-  return createAssignedValueFlag(flag, (argv, index) => {
+  return createAssignedValueFlag((argv, index) => {
     const option = consumeIntFlag(argv, index, flag, options);
     return option ? { ...option, key } : null;
   });
@@ -204,7 +198,7 @@ export function intFlag(flag, key, options) {
 
 /** Create a flag spec that parses and assigns a finite floating-point value. */
 export function floatFlag(flag, key, options) {
-  return createAssignedValueFlag(flag, (argv, index) => {
+  return createAssignedValueFlag((argv, index) => {
     const option = consumeFloatFlag(argv, index, flag, options);
     return option ? { ...option, key } : null;
   });
@@ -218,9 +212,7 @@ export function booleanFlag(flag, key, value = true) {
         return null;
       }
       return {
-        flag,
         nextIndex: index,
-        repeatable: false,
         apply(target) {
           target[key] = value;
         },
@@ -232,7 +224,6 @@ export function booleanFlag(flag, key, value = true) {
 /** Apply flag specs to argv and return the mutated parsed args object. */
 export function parseFlagArgs(argv, args, specs, options = {}) {
   const ignoreDoubleDash = options.ignoreDoubleDash ?? true;
-  const seenFlags = new Set();
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--" && ignoreDoubleDash) {
@@ -243,15 +234,6 @@ export function parseFlagArgs(argv, args, specs, options = {}) {
       const option = spec.consume(argv, i, args);
       if (!option) {
         continue;
-      }
-      if (typeof option.flag !== "string" || !option.flag) {
-        throw new Error("parseFlagArgs specs must declare a flag for consumed options");
-      }
-      if (option.repeatable !== true) {
-        if (seenFlags.has(option.flag)) {
-          throw new Error(`${option.flag} was provided more than once`);
-        }
-        seenFlags.add(option.flag);
       }
       option.apply(args);
       i = option.nextIndex;

@@ -12,10 +12,6 @@ type LegacyAgentTurnCommandPayload = {
   timeoutSeconds?: number;
 };
 
-export type UnresolvedAgentTurnShellToolPromptKind =
-  | "commandPromptWithoutShellAccess"
-  | "shellToolPrompt";
-
 const LEGACY_AGENT_TURN_COMMAND_MARKER_RE = /\bCommand to run\s*:/iu;
 const LEGACY_AGENT_TURN_COMMAND_FIELD_RE = /^\s*-\s*(command|workdir|timeout)\s*:\s*(.*?)\s*$/iu;
 const SHELL_TOOL_NAMES = new Set(["bash", "command", "exec", "process", "shell", "sh"]);
@@ -221,23 +217,17 @@ export function migrateLegacyAgentTurnCommandPayload(payload: UnknownRecord): bo
   return true;
 }
 
-export function classifyUnresolvedAgentTurnShellToolPrompt(
-  payload: UnknownRecord,
-): UnresolvedAgentTurnShellToolPromptKind | null {
+export function hasUnresolvedAgentTurnShellToolPrompt(payload: UnknownRecord): boolean {
   if (payload.kind !== "agentTurn") {
-    return null;
+    return false;
   }
   const message = readString(payload.message);
   if (typeof message !== "string") {
-    return null;
+    return false;
   }
   const parsed = parseLegacyAgentTurnCommandMessage(message);
-  const shellToolAccess = hasShellToolAccess(payload.toolsAllow);
-  if (parsed && !shellToolAccess) {
-    return "commandPromptWithoutShellAccess";
-  }
-  if (shellToolAccess && SHELL_COMMAND_MESSAGE_RE.test(message)) {
-    return "shellToolPrompt";
-  }
-  return null;
+  return (
+    Boolean(parsed) ||
+    (hasShellToolAccess(payload.toolsAllow) && SHELL_COMMAND_MESSAGE_RE.test(message))
+  );
 }

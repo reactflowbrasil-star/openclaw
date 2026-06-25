@@ -111,12 +111,6 @@ async function readCappedResponseBuffer(res: Response, maxResponseBytes: number)
   });
 }
 
-async function releaseUnreadResponseBody(res: Response | undefined): Promise<void> {
-  if (res?.bodyUsed !== true) {
-    await res?.body?.cancel().catch(() => undefined);
-  }
-}
-
 /**
  * Check if bbernhard container REST API is available.
  */
@@ -126,9 +120,8 @@ export async function containerCheck(
   account?: string,
 ): Promise<{ ok: boolean; status?: number | null; error?: string | null }> {
   const normalized = normalizeBaseUrl(baseUrl);
-  let res: Response | undefined;
   try {
-    res = await fetchWithTimeout(`${normalized}/v1/about`, { method: "GET" }, timeoutMs);
+    const res = await fetchWithTimeout(`${normalized}/v1/about`, { method: "GET" }, timeoutMs);
     if (!res.ok) {
       return { ok: false, status: res.status, error: `HTTP ${res.status}` };
     }
@@ -143,8 +136,6 @@ export async function containerCheck(
       status: null,
       error: err instanceof Error ? err.message : String(err),
     };
-  } finally {
-    await releaseUnreadResponseBody(res);
   }
 }
 
@@ -202,14 +193,6 @@ function containerReceiveCheck(
         error: err instanceof Error ? err.message : String(err),
       });
     });
-    ws.once("close", (code, reason) => {
-      const reasonText = reason.length > 0 ? `: ${reason.toString("utf8")}` : "";
-      settle({
-        ok: false,
-        status: null,
-        error: `Signal container receive WebSocket closed before open (${code}${reasonText})`,
-      });
-    });
   });
 }
 
@@ -262,19 +245,14 @@ export async function containerFetchAttachment(
 ): Promise<Buffer | null> {
   const baseUrl = normalizeBaseUrl(opts.baseUrl);
   const url = `${baseUrl}/v1/attachments/${encodeURIComponent(attachmentId)}`;
-  let res: Response | undefined;
 
-  try {
-    res = await fetchWithTimeout(url, { method: "GET" }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const res = await fetchWithTimeout(url, { method: "GET" }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
-    if (!res.ok) {
-      return null;
-    }
-
-    return await readCappedResponseBuffer(res, normalizeMaxResponseBytes(opts.maxResponseBytes));
-  } finally {
-    await releaseUnreadResponseBody(res);
+  if (!res.ok) {
+    return null;
   }
+
+  return readCappedResponseBuffer(res, normalizeMaxResponseBytes(opts.maxResponseBytes));
 }
 
 /**

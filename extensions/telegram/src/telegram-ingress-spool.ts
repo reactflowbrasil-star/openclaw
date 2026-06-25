@@ -10,7 +10,6 @@ import type {
 } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveStateDir } from "openclaw/plugin-sdk/state-paths";
 import { getTelegramRuntime } from "./runtime.js";
-import { normalizeTelegramStateAccountId } from "./state-account-id.js";
 
 const SPOOL_VERSION = 1;
 const TELEGRAM_INGRESS_SPOOL_PREFIX = "ingress-spool-";
@@ -38,15 +37,20 @@ export type TelegramSpooledUpdate = {
   path: string;
   update: unknown;
   receivedAt: number;
-  attempts?: number;
-  lastAttemptAt?: number;
-  lastError?: string;
   claim?: TelegramSpooledUpdateClaimOwner;
 };
 
 export type ClaimedTelegramSpooledUpdate = TelegramSpooledUpdate & {
   pendingPath: string;
 };
+
+function normalizeAccountId(accountId?: string) {
+  const trimmed = accountId?.trim();
+  if (!trimmed) {
+    return "default";
+  }
+  return trimmed.replace(/[^a-z0-9._-]+/gi, "_");
+}
 
 function isValidUpdateId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -60,7 +64,7 @@ export function resolveTelegramIngressSpoolDir(params: {
   return path.join(
     stateDir,
     "telegram",
-    `${TELEGRAM_INGRESS_SPOOL_PREFIX}${normalizeTelegramStateAccountId(params.accountId)}`,
+    `${TELEGRAM_INGRESS_SPOOL_PREFIX}${normalizeAccountId(params.accountId)}`,
   );
 }
 
@@ -97,7 +101,7 @@ function resolveQueueParts(spoolDir: string): {
   stateDir: string;
 } {
   const basename = path.basename(spoolDir);
-  const accountId = normalizeTelegramStateAccountId(
+  const accountId = normalizeAccountId(
     basename.startsWith(TELEGRAM_INGRESS_SPOOL_PREFIX)
       ? basename.slice(TELEGRAM_INGRESS_SPOOL_PREFIX.length)
       : basename,
@@ -169,9 +173,6 @@ function parseQueueRecord(
     path: pendingPath(spoolDir, payload.updateId),
     update: payload.update,
     receivedAt: payload.receivedAt,
-    attempts: record.attempts,
-    ...(record.lastAttemptAt === undefined ? {} : { lastAttemptAt: record.lastAttemptAt }),
-    ...(record.lastError === undefined ? {} : { lastError: record.lastError }),
   };
 }
 
@@ -273,11 +274,9 @@ export async function claimTelegramSpooledUpdate(
 
 export async function releaseTelegramSpooledUpdateClaim(
   update: ClaimedTelegramSpooledUpdate,
-  options?: { lastError?: string; releasedAt?: number },
 ): Promise<void> {
   await createTelegramIngressQueue(path.dirname(update.pendingPath)).release(
     queueMutationTarget(update),
-    options,
   );
 }
 

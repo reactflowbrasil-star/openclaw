@@ -6,7 +6,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripLeadingPackageManagerSeparator } from "./lib/arg-utils.mjs";
-import { readBoundedResponseText } from "./lib/bounded-response.mjs";
 
 const DEFAULT_REPO = "openclaw/openclaw";
 const DEFAULT_PROVIDER = "openai";
@@ -15,7 +14,6 @@ const DEFAULT_NPM_DIST_TAG = "beta";
 const DEFAULT_PLUGIN_SCOPE = "all-publishable";
 const DEFAULT_TELEGRAM_PROVIDER_MODE = "mock-openai";
 const DEFAULT_GITHUB_API_TIMEOUT_MS = 30_000;
-const DEFAULT_GITHUB_API_RESPONSE_BODY_MAX_BYTES = 16 * 1024 * 1024;
 const WINDOWS_NODE_TAG_PATTERN = /^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$/u;
 const WINDOWS_NODE_REPO = "openclaw/openclaw-windows-node";
 const WINDOWS_NODE_REQUIRED_ASSETS = [
@@ -87,72 +85,64 @@ export function parseArgs(argv) {
     windowsNodeInstallerDigests: "",
     outputDir: "",
   };
-  const seen = new Set();
-  const setOnce = (flag, key, value) => {
-    if (seen.has(flag)) {
-      throw new Error(`${flag} was provided more than once`);
-    }
-    seen.add(flag);
-    options[key] = value;
-  };
   parseArgv: for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     switch (arg) {
       case "--":
         break parseArgv;
       case "--tag":
-        setOnce(arg, "tag", requireValue(args, ++index, arg));
+        options.tag = requireValue(args, ++index, arg);
         break;
       case "--workflow-ref":
-        setOnce(arg, "workflowRef", requireValue(args, ++index, arg));
+        options.workflowRef = requireValue(args, ++index, arg);
         break;
       case "--repo":
-        setOnce(arg, "repo", requireValue(args, ++index, arg));
+        options.repo = requireValue(args, ++index, arg);
         break;
       case "--full-release-run":
-        setOnce(arg, "fullReleaseRunId", requireValue(args, ++index, arg));
+        options.fullReleaseRunId = requireValue(args, ++index, arg);
         break;
       case "--npm-preflight-run":
-        setOnce(arg, "npmPreflightRunId", requireValue(args, ++index, arg));
+        options.npmPreflightRunId = requireValue(args, ++index, arg);
         break;
       case "--windows-node-tag":
-        setOnce(arg, "windowsNodeTag", requireValue(args, ++index, arg));
+        options.windowsNodeTag = requireValue(args, ++index, arg);
         break;
       case "--skip-dispatch":
-        setOnce(arg, "skipDispatch", true);
+        options.skipDispatch = true;
         break;
       case "--skip-local-generated-check":
-        setOnce(arg, "skipLocalGeneratedCheck", true);
+        options.skipLocalGeneratedCheck = true;
         break;
       case "--skip-parallels":
-        setOnce(arg, "skipParallels", true);
+        options.skipParallels = true;
         break;
       case "--skip-telegram":
-        setOnce(arg, "skipTelegram", true);
+        options.skipTelegram = true;
         break;
       case "--telegram-provider-mode":
-        setOnce(arg, "telegramProviderMode", requireValue(args, ++index, arg));
+        options.telegramProviderMode = requireValue(args, ++index, arg);
         break;
       case "--provider":
-        setOnce(arg, "provider", requireValue(args, ++index, arg));
+        options.provider = requireValue(args, ++index, arg);
         break;
       case "--mode":
-        setOnce(arg, "mode", requireValue(args, ++index, arg));
+        options.mode = requireValue(args, ++index, arg);
         break;
       case "--release-profile":
-        setOnce(arg, "releaseProfile", requireValue(args, ++index, arg));
+        options.releaseProfile = requireValue(args, ++index, arg);
         break;
       case "--npm-dist-tag":
-        setOnce(arg, "npmDistTag", requireValue(args, ++index, arg));
+        options.npmDistTag = requireValue(args, ++index, arg);
         break;
       case "--plugin-publish-scope":
-        setOnce(arg, "pluginPublishScope", requireValue(args, ++index, arg));
+        options.pluginPublishScope = requireValue(args, ++index, arg);
         break;
       case "--plugins":
-        setOnce(arg, "plugins", requireValue(args, ++index, arg));
+        options.plugins = requireValue(args, ++index, arg);
         break;
       case "--output-dir":
-        setOnce(arg, "outputDir", requireValue(args, ++index, arg));
+        options.outputDir = requireValue(args, ++index, arg);
         break;
       case "-h":
       case "--help":
@@ -230,14 +220,11 @@ function githubApiTimeoutMs() {
   if (!raw) {
     return DEFAULT_GITHUB_API_TIMEOUT_MS;
   }
-  if (!/^[1-9]\d*$/u.test(raw)) {
-    throw new Error("OPENCLAW_RELEASE_CANDIDATE_GITHUB_API_TIMEOUT_MS must be a positive integer");
-  }
   const value = Number(raw);
-  if (!Number.isSafeInteger(value)) {
-    throw new Error("OPENCLAW_RELEASE_CANDIDATE_GITHUB_API_TIMEOUT_MS must be a positive integer");
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error("OPENCLAW_RELEASE_CANDIDATE_GITHUB_API_TIMEOUT_MS must be a positive number");
   }
-  return value;
+  return Math.trunc(value);
 }
 
 function githubApiTimedOut(error) {
@@ -252,44 +239,26 @@ function githubApiTimedOut(error) {
 export async function githubApi(path, options = {}) {
   const token = options.token ?? run("gh", ["auth", "token"], { capture: true }).trim();
   const timeoutMs = options.timeoutMs ?? githubApiTimeoutMs();
-  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_GITHUB_API_RESPONSE_BODY_MAX_BYTES;
-  const controller = new AbortController();
-  let timeout;
-  const timeoutPromise = new Promise((_, reject) => {
-    timeout = setTimeout(() => {
-      controller.abort(new DOMException("request timed out", "TimeoutError"));
-      reject(new DOMException("request timed out", "TimeoutError"));
-    }, timeoutMs);
-    timeout.unref?.();
-  });
+  let response;
   try {
-    const response = await Promise.race([
-      (options.fetchImpl ?? fetch)(`https://api.github.com/${path}`, {
-        signal: controller.signal,
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${token}`,
-          "X-GitHub-Api-Version": "2022-11-28",
-        },
-      }),
-      timeoutPromise,
-    ]);
-    const text = await readBoundedResponseText(response, `GitHub API ${path}`, maxBodyBytes, {
-      signal: controller.signal,
-      timeoutPromise,
+    response = await (options.fetchImpl ?? fetch)(`https://api.github.com/${path}`, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
     });
-    if (!response.ok) {
-      throw new Error(`GitHub API ${path} failed with ${response.status}: ${text}`);
-    }
-    return JSON.parse(text);
   } catch (error) {
     if (githubApiTimedOut(error)) {
       throw new Error(`GitHub API ${path} timed out after ${timeoutMs}ms`, { cause: error });
     }
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
+  if (!response.ok) {
+    throw new Error(`GitHub API ${path} failed with ${response.status}: ${await response.text()}`);
+  }
+  return response.json();
 }
 
 /**
@@ -340,6 +309,18 @@ function gitRevParse(ref) {
   return run("git", ["rev-parse", ref], { capture: true }).trim();
 }
 
+async function workflowRuns(repo, workflowFile) {
+  const data = await githubApi(
+    `repos/${repo}/actions/workflows/${workflowFile}/runs?event=workflow_dispatch&per_page=100`,
+  );
+  return (data.workflow_runs ?? []).map((runEntry) => ({
+    databaseId: runEntry.id,
+    workflowName: runEntry.name,
+    event: runEntry.event,
+    createdAt: runEntry.created_at,
+  }));
+}
+
 async function runArtifacts(repo, runId) {
   const data = await githubApi(`repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`);
   return (data.artifacts ?? []).map((artifact) => ({
@@ -372,6 +353,12 @@ export function resolveArtifactName(artifacts, preferredName, prefix) {
 
 async function resolveRunArtifactName(repo, runId, preferredName, prefix) {
   return resolveArtifactName(await runArtifacts(repo, runId), preferredName, prefix);
+}
+
+async function beforeRunIds(repo, workflowFile) {
+  return new Set(
+    (await workflowRuns(repo, workflowFile)).map((runResult) => String(runResult.databaseId)),
+  );
 }
 
 function runAndEcho(command, args) {
@@ -410,20 +397,28 @@ export function parseRunIdFromDispatchOutput(output) {
   return output.match(/actions\/runs\/([0-9]+)/u)?.[1] ?? "";
 }
 
-export function requireRunIdFromDispatchOutput(output, workflowFile) {
-  const runId = parseRunIdFromDispatchOutput(output);
-  if (!runId) {
-    throw new Error(
-      `gh workflow run ${workflowFile} did not return an Actions run URL; refusing to guess from recent workflow_dispatch runs`,
-    );
-  }
-  return runId;
-}
-
 async function wait(ms) {
   await new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+async function findNewRunId(repo, workflowFile, workflowName, beforeIds) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const match = (await workflowRuns(repo, workflowFile))
+      .filter(
+        (runValue) =>
+          runValue.workflowName === workflowName &&
+          runValue.event === "workflow_dispatch" &&
+          !beforeIds.has(String(runValue.databaseId)),
+      )
+      .toSorted((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))[0];
+    if (match?.databaseId) {
+      return String(match.databaseId);
+    }
+    await wait(5_000);
+  }
+  throw new Error(`could not find dispatched ${workflowName} run`);
 }
 
 function dispatchWorkflow(repo, workflowFile, workflowRef, fields) {
@@ -431,7 +426,7 @@ function dispatchWorkflow(repo, workflowFile, workflowRef, fields) {
   for (const [key, value] of Object.entries(fields)) {
     args.push("-f", `${key}=${String(value)}`);
   }
-  return requireRunIdFromDispatchOutput(runAndEcho("gh", args), workflowFile);
+  return parseRunIdFromDispatchOutput(runAndEcho("gh", args));
 }
 
 async function runInfo(repo, runId) {
@@ -712,7 +707,8 @@ async function runTelegramIfNeeded(options, artifactName) {
     return { status: "skipped" };
   }
   const workflowFile = "npm-telegram-beta-e2e.yml";
-  const runId = dispatchWorkflow(options.repo, workflowFile, options.workflowRef, {
+  const before = await beforeRunIds(options.repo, workflowFile);
+  const dispatchedRunId = dispatchWorkflow(options.repo, workflowFile, options.workflowRef, {
     package_spec: `openclaw@${options.tag.replace(/^v/u, "")}`,
     package_label: options.tag,
     package_artifact_name: artifactName,
@@ -720,6 +716,9 @@ async function runTelegramIfNeeded(options, artifactName) {
     harness_ref: options.workflowRef,
     provider_mode: options.telegramProviderMode,
   });
+  const runId =
+    dispatchedRunId ||
+    (await findNewRunId(options.repo, workflowFile, "NPM Telegram Beta E2E", before));
   const runLocal = await waitForSuccessfulRun(options.repo, runId, {
     workflowName: "NPM Telegram Beta E2E",
     workflowRef: options.workflowRef,
@@ -752,7 +751,8 @@ async function main() {
 
   if (!options.fullReleaseRunId && !options.skipDispatch) {
     const workflowFile = "full-release-validation.yml";
-    options.fullReleaseRunId = dispatchWorkflow(options.repo, workflowFile, options.workflowRef, {
+    const before = await beforeRunIds(options.repo, workflowFile);
+    const dispatchedRunId = dispatchWorkflow(options.repo, workflowFile, options.workflowRef, {
       ref: options.tag,
       provider: options.provider,
       mode: options.mode,
@@ -761,15 +761,22 @@ async function main() {
         options.releaseProfile === "stable" || options.releaseProfile === "full" ? "true" : "false",
       rerun_group: "all",
     });
+    options.fullReleaseRunId =
+      dispatchedRunId ||
+      (await findNewRunId(options.repo, workflowFile, "Full Release Validation", before));
   }
 
   if (!options.npmPreflightRunId && !options.skipDispatch) {
     const workflowFile = "openclaw-npm-release.yml";
-    options.npmPreflightRunId = dispatchWorkflow(options.repo, workflowFile, options.workflowRef, {
+    const before = await beforeRunIds(options.repo, workflowFile);
+    const dispatchedRunId = dispatchWorkflow(options.repo, workflowFile, options.workflowRef, {
       tag: options.tag,
       preflight_only: "true",
       npm_dist_tag: options.npmDistTag,
     });
+    options.npmPreflightRunId =
+      dispatchedRunId ||
+      (await findNewRunId(options.repo, workflowFile, "OpenClaw NPM Release", before));
   }
 
   const fullRun = await waitForSuccessfulRun(options.repo, options.fullReleaseRunId, {

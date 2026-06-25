@@ -10,70 +10,12 @@ export type ChatRunTiming = {
   receivedAtMs: number;
 };
 
-export type ChatRunRegistration = {
+export type ChatRunEntry = {
   sessionKey: string;
   agentId?: string;
   clientRunId: string;
   chatSendTiming?: ChatRunTiming;
 };
-
-export type ChatRunEntry = ChatRunRegistration & {
-  registeredAtMs: number;
-  registeredSequence: number;
-};
-
-export type ChatAbortMarker = number | { abortedAtMs: number; sequence: number };
-
-let chatRunOrderingSequence = 0;
-
-function nextChatRunOrderingSequence(): number {
-  chatRunOrderingSequence += 1;
-  return chatRunOrderingSequence;
-}
-
-/** Stamp a chat run registration with the process-local ordering metadata used for abort freshness checks. */
-export function createChatRunEntry(entry: ChatRunRegistration): ChatRunEntry {
-  return {
-    ...entry,
-    registeredAtMs: Date.now(),
-    registeredSequence: nextChatRunOrderingSequence(),
-  };
-}
-
-/** Create an abort marker ordered against chat run registrations, using a shared monotonic sequence. */
-export function createChatAbortMarker(now = Date.now()): ChatAbortMarker {
-  return { abortedAtMs: now, sequence: nextChatRunOrderingSequence() };
-}
-
-/** Return the wall-clock timestamp used by maintenance TTL pruning for both legacy and structured markers. */
-export function chatAbortMarkerTimestampMs(marker: ChatAbortMarker): number {
-  return typeof marker === "number" ? marker : marker.abortedAtMs;
-}
-
-/**
- * Return whether an abort marker should suppress events for the given chat run registration.
- * Structured markers compare the monotonic sequence first so same-millisecond aborts stay ordered;
- * legacy numeric markers fall back to timestamp comparison, and a missing entry preserves old suppress-on-presence behavior.
- */
-export function isChatAbortMarkerCurrent(
-  marker: ChatAbortMarker | undefined,
-  entry?: Pick<ChatRunEntry, "registeredAtMs" | "registeredSequence">,
-): boolean {
-  if (marker === undefined) {
-    return false;
-  }
-  if (!entry) {
-    return true;
-  }
-  if (typeof marker !== "number" && typeof entry.registeredSequence === "number") {
-    return marker.sequence >= entry.registeredSequence;
-  }
-  if (typeof entry.registeredAtMs !== "number") {
-    return true;
-  }
-  const abortedAtMs = typeof marker === "number" ? marker : marker.abortedAtMs;
-  return abortedAtMs >= entry.registeredAtMs;
-}
 
 export type BufferedAgentEvent = {
   sessionKey?: string;
@@ -82,7 +24,7 @@ export type BufferedAgentEvent = {
 };
 
 export type ChatRunRegistry = {
-  add: (sessionId: string, entry: ChatRunRegistration) => void;
+  add: (sessionId: string, entry: ChatRunEntry) => void;
   peek: (sessionId: string) => ChatRunEntry | undefined;
   shift: (sessionId: string) => ChatRunEntry | undefined;
   remove: (sessionId: string, clientRunId: string, sessionKey?: string) => ChatRunEntry | undefined;
@@ -93,13 +35,12 @@ export type ChatRunRegistry = {
 export function createChatRunRegistry(): ChatRunRegistry {
   const chatRunSessions = new Map<string, ChatRunEntry[]>();
 
-  const add = (sessionId: string, entry: ChatRunRegistration) => {
-    const registeredEntry = createChatRunEntry(entry);
+  const add = (sessionId: string, entry: ChatRunEntry) => {
     const queue = chatRunSessions.get(sessionId);
     if (queue) {
-      queue.push(registeredEntry);
+      queue.push(entry);
     } else {
-      chatRunSessions.set(sessionId, [registeredEntry]);
+      chatRunSessions.set(sessionId, [entry]);
     }
   };
 
@@ -155,7 +96,7 @@ export type ChatRunState = {
   deltaLastBroadcastText: Map<string, string>;
   agentDeltaSentAt: Map<string, number>;
   bufferedAgentEvents: Map<string, BufferedAgentEvent>;
-  abortedRuns: Map<string, ChatAbortMarker>;
+  abortedRuns: Map<string, number>;
   clearRun: (runId: string) => void;
   clear: () => void;
 };
@@ -171,7 +112,7 @@ export function createChatRunState(): ChatRunState {
   const deltaLastBroadcastText = new Map<string, string>();
   const agentDeltaSentAt = new Map<string, number>();
   const bufferedAgentEvents = new Map<string, BufferedAgentEvent>();
-  const abortedRuns = new Map<string, ChatAbortMarker>();
+  const abortedRuns = new Map<string, number>();
 
   const clearRun = (runId: string) => {
     rawBuffers.delete(runId);

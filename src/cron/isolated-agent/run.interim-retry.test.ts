@@ -1,7 +1,9 @@
 // Interim retry tests cover retry behavior for incomplete isolated cron runs.
 import { describe, expect, it } from "vitest";
-import { makeIsolatedAgentParamsFixture } from "./job-fixtures.js";
-import { setupRunCronIsolatedAgentTurnSuite } from "./run.suite-helpers.js";
+import {
+  makeIsolatedAgentTurnParams,
+  setupRunCronIsolatedAgentTurnSuite,
+} from "./run.suite-helpers.js";
 import {
   countActiveDescendantRunsMock,
   dispatchCronDeliveryMock,
@@ -45,7 +47,7 @@ describe("runCronIsolatedAgentTurn — interim ack retry", () => {
   setupRunCronIsolatedAgentTurnSuite();
 
   const runTurnAndExpectOk = async (expectedFallbackCalls: number, expectedAgentCalls: number) => {
-    const result = await runCronIsolatedAgentTurn(makeIsolatedAgentParamsFixture());
+    const result = await runCronIsolatedAgentTurn(makeIsolatedAgentTurnParams());
     expect(result.status).toBe("ok");
     expect(runWithModelFallbackMock).toHaveBeenCalledTimes(expectedFallbackCalls);
     expect(runEmbeddedAgentMock).toHaveBeenCalledTimes(expectedAgentCalls);
@@ -118,7 +120,7 @@ describe("runCronIsolatedAgentTurn — interim ack retry", () => {
     });
 
     mockRunCronFallbackPassthrough();
-    const result = await runCronIsolatedAgentTurn(makeIsolatedAgentParamsFixture());
+    const result = await runCronIsolatedAgentTurn(makeIsolatedAgentTurnParams());
 
     expect(result.status).toBe("error");
     expect(result.error).toBe("SYSTEM_RUN_DENIED: approval required");
@@ -151,7 +153,7 @@ describe("runCronIsolatedAgentTurn — interim ack retry", () => {
     });
 
     mockRunCronFallbackPassthrough();
-    const result = await runCronIsolatedAgentTurn(makeIsolatedAgentParamsFixture());
+    const result = await runCronIsolatedAgentTurn(makeIsolatedAgentTurnParams());
 
     expect(result.status).toBe("error");
     expect(result.error).toBe("SYSTEM_RUN_DENIED: approval required");

@@ -363,8 +363,6 @@ export type GatewayReconnectPausedInfo = {
 
 export type GatewayClientCloseInfo = {
   phase: "pre-hello" | "post-hello";
-  socketOpened: boolean;
-  transportValidated: boolean;
   transientPreHelloCleanClose: boolean;
 };
 
@@ -548,7 +546,6 @@ export class GatewayClient {
   private readonly requestTimeoutMs: number;
   private pendingStop: PendingStop | null = null;
   private socketOpened = false;
-  private transportValidated = false;
   private helloOkReceived = false;
   private suppressedTransientPreHelloCleanCloses = 0;
 
@@ -672,7 +669,6 @@ export class GatewayClient {
     }
     this.ws = ws;
     this.socketOpened = false;
-    this.transportValidated = false;
     this.helloOkReceived = false;
     this.connectNonce = null;
     this.connectSent = false;
@@ -688,7 +684,6 @@ export class GatewayClient {
           return;
         }
       }
-      this.transportValidated = true;
       this.beginPreauthHandshake();
     });
     ws.on("message", (data) => this.handleMessage(rawDataToString(data)));
@@ -696,8 +691,6 @@ export class GatewayClient {
       const reasonText = rawDataToString(reason);
       const closeInfo: GatewayClientCloseInfo = {
         phase: this.helloOkReceived ? "post-hello" : "pre-hello",
-        socketOpened: this.socketOpened,
-        transportValidated: this.transportValidated,
         transientPreHelloCleanClose: !this.helloOkReceived && code === 1000 && reasonText === "",
       };
       const connectErrorDetailCode = this.pendingConnectErrorDetailCode;
@@ -708,7 +701,6 @@ export class GatewayClient {
         this.ws = null;
       }
       this.socketOpened = false;
-      this.transportValidated = false;
       this.resolvePendingStop(ws);
       if (this.pendingStartupReconnectDelayMs !== null) {
         this.scheduleReconnect();
@@ -722,7 +714,7 @@ export class GatewayClient {
         this.suppressedTransientPreHelloCleanCloses += 1;
         this.flushPendingErrors(new GatewayClientTransientPreHelloCloseError());
         this.scheduleReconnect();
-        this.notifyClose(code, reasonText, closeInfo);
+        this.opts.onClose?.(code, reasonText, closeInfo);
         return;
       }
       // Clear persisted device auth state only when device-token auth was active.
@@ -753,16 +745,16 @@ export class GatewayClient {
           details: connectErrorDetails,
         })
       ) {
-        this.notifyReconnectPaused({
+        this.opts.onReconnectPaused?.({
           code,
           reason: reasonText,
           detailCode: connectErrorDetailCode,
         });
-        this.notifyClose(code, reasonText, closeInfo);
+        this.opts.onClose?.(code, reasonText);
         return;
       }
       this.scheduleReconnect();
-      this.notifyClose(code, reasonText, closeInfo);
+      this.opts.onClose?.(code, reasonText);
     });
     ws.on("error", (err) => {
       this.logDebug(`gateway client error: ${formatGatewayClientErrorForLog(err)}`);
@@ -924,7 +916,7 @@ export class GatewayClient {
             : 30_000;
         this.lastTick = Date.now();
         this.startTickWatch();
-        this.notifyHelloOk(helloOk);
+        this.opts.onHelloOk?.(helloOk);
       })
       .catch((err: unknown) => {
         if (err instanceof GatewayClientTransientPreHelloCloseError) {
@@ -1132,38 +1124,6 @@ export class GatewayClient {
       this.logDebug(
         `gateway client connect error handler error: ${formatGatewayClientErrorForLog(err)}`,
       );
-    }
-  }
-
-  private notifyHelloOk(helloOk: HelloOk): void {
-    try {
-      this.opts.onHelloOk?.(helloOk);
-    } catch (err) {
-      this.logDebug(
-        `gateway client hello-ok handler error: ${formatGatewayClientErrorForLog(err)}`,
-      );
-    }
-  }
-
-  private notifyReconnectPaused(info: GatewayReconnectPausedInfo): void {
-    try {
-      this.opts.onReconnectPaused?.(info);
-    } catch (err) {
-      this.logDebug(
-        `gateway client reconnect paused handler error: ${formatGatewayClientErrorForLog(err)}`,
-      );
-    }
-  }
-
-  private notifyClose(code: number, reason: string, info?: GatewayClientCloseInfo): void {
-    try {
-      if (info === undefined) {
-        this.opts.onClose?.(code, reason);
-        return;
-      }
-      this.opts.onClose?.(code, reason, info);
-    } catch (err) {
-      this.logDebug(`gateway client close handler error: ${formatGatewayClientErrorForLog(err)}`);
     }
   }
 

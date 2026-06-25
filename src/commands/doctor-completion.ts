@@ -12,18 +12,15 @@ import {
   resolveCompletionProfilePath,
   resolveShellFromEnv,
   usesSlowDynamicCompletion,
-  type CompletionShell,
 } from "../cli/completion-runtime.js";
 import type { HealthFinding, HealthRepairEffect } from "../flows/health-checks.js";
 import { resolveOpenClawPackageRoot } from "../infra/openclaw-root.js";
 import type { RuntimeEnv } from "../runtime.js";
 import type { DoctorPrompter } from "./doctor-prompter.js";
 
-const COMPLETION_CACHE_WRITE_TIMEOUT_MS = 30_000;
+type CompletionShell = "zsh" | "bash" | "fish" | "powershell";
 
-export type ShellCompletionStatusOptions = {
-  shell?: CompletionShell;
-};
+const COMPLETION_CACHE_WRITE_TIMEOUT_MS = 30_000;
 
 function resolveCompletionReloadPath(shell: CompletionShell): string {
   if (shell === "powershell") {
@@ -41,9 +38,7 @@ function formatCompletionReloadNote(
 }
 
 /** Generate the completion cache by spawning the CLI. */
-async function generateCompletionCache(
-  options: ShellCompletionStatusOptions = {},
-): Promise<boolean> {
+async function generateCompletionCache(): Promise<boolean> {
   const root = await resolveOpenClawPackageRoot({
     moduleUrl: import.meta.url,
     argv1: process.argv[1],
@@ -54,11 +49,7 @@ async function generateCompletionCache(
   }
 
   const binPath = path.join(root, "openclaw.mjs");
-  const args = [binPath, "completion", "--write-state"];
-  if (options.shell) {
-    args.push("--shell", options.shell);
-  }
-  const result = spawnSync(process.execPath, args, {
+  const result = spawnSync(process.execPath, [binPath, "completion", "--write-state"], {
     cwd: root,
     env: process.env,
     encoding: "utf-8",
@@ -80,9 +71,8 @@ export type ShellCompletionStatus = {
 /** Check the status of shell completion for the current shell. */
 export async function checkShellCompletionStatus(
   binName = "openclaw",
-  options: ShellCompletionStatusOptions = {},
 ): Promise<ShellCompletionStatus> {
-  const shell = options.shell ?? resolveShellFromEnv();
+  const shell = resolveShellFromEnv() as CompletionShell;
   const profileInstalled = await isCompletionInstalled(shell, binName);
   const cacheExists = await completionCacheExists(shell, binName);
   const cachePath = resolveCompletionCachePath(shell, binName);
@@ -244,16 +234,13 @@ export async function doctorShellCompletion(
 }
 
 /** Ensures the shell completion cache exists without prompting during setup/update flows. */
-export async function ensureCompletionCacheExists(
-  binName = "openclaw",
-  options: ShellCompletionStatusOptions = {},
-): Promise<boolean> {
-  const shell = options.shell ?? resolveShellFromEnv();
+export async function ensureCompletionCacheExists(binName = "openclaw"): Promise<boolean> {
+  const shell = resolveShellFromEnv() as CompletionShell;
   const cacheExists = await completionCacheExists(shell, binName);
 
   if (cacheExists) {
     return true;
   }
 
-  return generateCompletionCache(options);
+  return generateCompletionCache();
 }

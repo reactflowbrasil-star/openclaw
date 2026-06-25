@@ -412,78 +412,6 @@ function isCodeModeToolCallRepairCandidate(entry: unknown): entry is SessionMess
   );
 }
 
-function normalizeTrimmedString(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function isOpenAIResponsesReplayApi(value: unknown): boolean {
-  const api = normalizeTrimmedString(value);
-  return (
-    api === "openai-responses" ||
-    api === "azure-openai-responses" ||
-    api === "openai-codex-responses"
-  );
-}
-
-function isTranscriptOnlyDeliveryMirrorEntry(entry: unknown): boolean {
-  if (!entry || typeof entry !== "object") {
-    return false;
-  }
-  const record = entry as { type?: unknown; message?: unknown };
-  if (record.type !== "message" || !record.message || typeof record.message !== "object") {
-    return false;
-  }
-  const message = record.message as { role?: unknown; provider?: unknown; model?: unknown };
-  return (
-    message.role === "assistant" &&
-    normalizeTrimmedString(message.provider) === "openclaw" &&
-    (normalizeTrimmedString(message.model) === "delivery-mirror" ||
-      normalizeTrimmedString(message.model) === "gateway-injected")
-  );
-}
-
-function isResponsesMessageToolRepairCandidate(entry: unknown): entry is SessionMessageEntry {
-  if (!entry || typeof entry !== "object") {
-    return false;
-  }
-  const record = entry as { type?: unknown; message?: unknown };
-  if (record.type !== "message" || !record.message || typeof record.message !== "object") {
-    return false;
-  }
-  const message = record.message as {
-    role?: unknown;
-    api?: unknown;
-    stopReason?: unknown;
-  };
-  return (
-    message.role === "assistant" &&
-    isOpenAIResponsesReplayApi(message.api) &&
-    message.stopReason !== "error" &&
-    message.stopReason !== "aborted"
-  );
-}
-
-function isMessageToolCallName(value: unknown): boolean {
-  return normalizeTrimmedString(value).toLowerCase() === "message";
-}
-
-function findNextSessionMessageEntry(
-  entries: unknown[],
-  startIndex: number,
-): SessionMessageEntry | undefined {
-  for (let i = startIndex + 1; i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (!entry || typeof entry !== "object") {
-      continue;
-    }
-    const record = entry as { type?: unknown; message?: unknown };
-    if (record.type === "message" && record.message && typeof record.message === "object") {
-      return entry as SessionMessageEntry;
-    }
-  }
-  return undefined;
-}
-
 function collectPersistedToolResultIds(entries: unknown[]): Set<string> {
   const ids = new Set<string>();
   for (const entry of entries) {
@@ -550,56 +478,6 @@ function insertMissingCodeModeToolResults(
     );
     for (const toolCall of toolCalls) {
       if (resultIds.has(toolCall.id)) {
-        continue;
-      }
-      out.push(
-        makeSyntheticToolResultEntry({
-          parent: entry,
-          toolCallId: toolCall.id,
-          toolName: toolCall.name,
-        }),
-      );
-      resultIds.add(toolCall.id);
-      insertedToolResults += 1;
-    }
-  }
-
-  return {
-    entries: insertedToolResults > 0 ? out : entries,
-    insertedToolResults,
-    resultIds,
-  };
-}
-
-function insertMissingMessageToolDeliveryMirrorResults(
-  entries: unknown[],
-  existingResultIds: ReadonlySet<string> = new Set(),
-): {
-  entries: unknown[];
-  insertedToolResults: number;
-  resultIds: Set<string>;
-} {
-  const resultIds = new Set(existingResultIds);
-  for (const resultId of collectPersistedToolResultIds(entries)) {
-    resultIds.add(resultId);
-  }
-  let insertedToolResults = 0;
-  const out: unknown[] = [];
-
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    out.push(entry);
-    if (!isResponsesMessageToolRepairCandidate(entry)) {
-      continue;
-    }
-    if (!isTranscriptOnlyDeliveryMirrorEntry(findNextSessionMessageEntry(entries, i))) {
-      continue;
-    }
-    const toolCalls = extractToolCallsFromAssistant(
-      entry.message as unknown as Extract<AgentMessage, { role: "assistant" }>,
-    );
-    for (const toolCall of toolCalls) {
-      if (!isMessageToolCallName(toolCall.name) || resultIds.has(toolCall.id)) {
         continue;
       }
       out.push(
@@ -754,24 +632,17 @@ async function tryIncrementalSessionRepair(params: {
   if (hasEntryRepairs(repairedEntries)) {
     return undefined;
   }
-  const codeModeToolResultRepair = insertMissingCodeModeToolResults(
+  const repairedToolResults = insertMissingCodeModeToolResults(
     repairedEntries.entries,
     params.cached.toolResultIds,
   );
-  if (codeModeToolResultRepair.insertedToolResults > 0) {
-    return undefined;
-  }
-  const messageDeliveryToolResultRepair = insertMissingMessageToolDeliveryMirrorResults(
-    codeModeToolResultRepair.entries,
-    codeModeToolResultRepair.resultIds,
-  );
-  if (messageDeliveryToolResultRepair.insertedToolResults > 0) {
+  if (repairedToolResults.insertedToolResults > 0) {
     return undefined;
   }
 
   rememberSessionRepair(params.sessionFile, {
     snapshot: afterReadSnapshot,
-    toolResultIds: messageDeliveryToolResultRepair.resultIds,
+    toolResultIds: repairedToolResults.resultIds,
     endsWithNewline: true,
   });
   return {
@@ -847,22 +718,8 @@ export async function repairSessionFileIfNeeded(params: {
     return { repaired: false, droppedLines, reason: "invalid session header" };
   }
 
-  const codeModeToolResultRepair = insertMissingCodeModeToolResults(entries);
-  let insertedToolResults = codeModeToolResultRepair.insertedToolResults;
-  if (codeModeToolResultRepair.insertedToolResults > 0) {
-    entries.splice(0, entries.length, ...codeModeToolResultRepair.entries);
-  }
-
-  const messageDeliveryToolResultRepair = insertMissingMessageToolDeliveryMirrorResults(
-    entries,
-    codeModeToolResultRepair.resultIds,
-  );
-  insertedToolResults += messageDeliveryToolResultRepair.insertedToolResults;
-  if (messageDeliveryToolResultRepair.insertedToolResults > 0) {
-    entries.splice(0, entries.length, ...messageDeliveryToolResultRepair.entries);
-  }
-  const repairedToolResultIds = messageDeliveryToolResultRepair.resultIds;
-
+  const repairedToolResults = insertMissingCodeModeToolResults(entries);
+  const insertedToolResults = repairedToolResults.insertedToolResults;
   if (!hasEntryRepairs(repairedEntries) && insertedToolResults === 0) {
     const afterReadSnapshot = await readSessionRepairSnapshot(sessionFile);
     const validatedSnapshot =
@@ -874,7 +731,7 @@ export async function repairSessionFileIfNeeded(params: {
     if (validatedSnapshot) {
       rememberSessionRepair(sessionFile, {
         snapshot: validatedSnapshot,
-        toolResultIds: repairedToolResultIds,
+        toolResultIds: repairedToolResults.resultIds,
         endsWithNewline: content.endsWith("\n"),
       });
     } else {
@@ -885,6 +742,9 @@ export async function repairSessionFileIfNeeded(params: {
       droppedLines: 0,
       ...(validatedSnapshot ? { validatedSnapshot } : {}),
     };
+  }
+  if (insertedToolResults > 0) {
+    entries.splice(0, entries.length, ...repairedToolResults.entries);
   }
 
   const cleaned = `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`;
@@ -942,7 +802,7 @@ export async function repairSessionFileIfNeeded(params: {
   if (repairedSnapshot) {
     rememberSessionRepair(sessionFile, {
       snapshot: repairedSnapshot,
-      toolResultIds: repairedToolResultIds,
+      toolResultIds: repairedToolResults.resultIds,
       endsWithNewline: true,
     });
   } else {

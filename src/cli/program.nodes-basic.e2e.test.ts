@@ -2,7 +2,9 @@
 import { Command } from "commander";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createIosNodeListResponse } from "./program.nodes-test-helpers.js";
-import { callGateway, runtime } from "./program.test-mocks.js";
+import { callGateway, installBaseProgramMocks, runtime } from "./program.test-mocks.js";
+
+installBaseProgramMocks();
 
 let registerNodesCli: typeof import("./nodes-cli.js").registerNodesCli;
 

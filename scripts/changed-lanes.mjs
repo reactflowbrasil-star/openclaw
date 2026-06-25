@@ -505,9 +505,6 @@ function toSnakeCase(value) {
 }
 
 function parseArgs(argv) {
-  const separatorIndex = argv.indexOf("--");
-  const flagArgv = separatorIndex === -1 ? argv : argv.slice(0, separatorIndex);
-  const explicitPaths = separatorIndex === -1 ? [] : argv.slice(separatorIndex + 1);
   const args = {
     base: "origin/main",
     head: "HEAD",
@@ -518,8 +515,8 @@ function parseArgs(argv) {
     help: false,
     paths: [],
   };
-  const parsed = parseFlagArgs(
-    flagArgv,
+  return parseFlagArgs(
+    argv,
     args,
     [
       stringFlag("--base", "base"),
@@ -533,16 +530,14 @@ function parseArgs(argv) {
     ],
     {
       onUnhandledArg(arg, target) {
-        if (arg.startsWith("-")) {
-          throw new Error(`Unknown option: ${arg}`);
+        if (arg === "--") {
+          return "handled";
         }
         target.paths.push(arg);
         return "handled";
       },
     },
   );
-  parsed.paths.push(...explicitPaths);
-  return parsed;
 }
 
 function printUsage() {
@@ -591,13 +586,7 @@ function printHuman(result) {
 }
 
 if (isDirectRun()) {
-  let args;
-  try {
-    args = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  }
+  const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     printUsage();
     process.exit(0);

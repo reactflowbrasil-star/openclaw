@@ -2,7 +2,6 @@
 import { html, nothing } from "lit";
 import { icons } from "../icons.ts";
 import type { GatewaySessionRow } from "../types.ts";
-import { formatCompactTokenCount } from "./token-format.ts";
 
 const CONTEXT_NOTICE_RATIO = 0.85;
 const CONTEXT_COMPACT_RATIO = 0.9;
@@ -78,7 +77,7 @@ export function getContextNoticeViewModel(
   if (!warning) {
     return {
       pct,
-      detail: `${formatCompactTokenCount(used)} / ${formatCompactTokenCount(limit)}`,
+      detail: `${formatTokensCompact(used)} / ${formatTokensCompact(limit)}`,
       color: "var(--muted)",
       bg: "color-mix(in srgb, var(--muted) 8%, transparent)",
       warning,
@@ -98,7 +97,7 @@ export function getContextNoticeViewModel(
   const bg = `rgba(${r}, ${g}, ${b}, ${bgOpacity})`;
   return {
     pct,
-    detail: `${formatCompactTokenCount(used)} / ${formatCompactTokenCount(limit)}`,
+    detail: `${formatTokensCompact(used)} / ${formatTokensCompact(limit)}`,
     color,
     bg,
     warning,
@@ -175,4 +174,15 @@ export function renderContextNotice(
         : nothing}
     </div>
   `;
+}
+
+/** Format token count compactly (e.g. 128000 -> "128k"). */
+function formatTokensCompact(n: number): string {
+  if (n >= 1_000_000) {
+    return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (n >= 1_000) {
+    return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(n);
 }

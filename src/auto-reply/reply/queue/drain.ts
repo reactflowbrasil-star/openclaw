@@ -66,7 +66,6 @@ type OriginRoutingMetadata = Pick<
   | "originatingTo"
   | "originatingAccountId"
   | "originatingThreadId"
-  | "originatingChatId"
   | "originatingReplyToId"
   | "originatingReplyToMode"
   | "originatingChatType"
@@ -81,7 +80,6 @@ function resolveOriginRoutingMetadata(items: FollowupRun[]): OriginRoutingMetada
         item.originatingTo ||
         item.originatingAccountId ||
         item.originatingThreadId != null ||
-        item.originatingChatId ||
         item.originatingReplyToId ||
         item.originatingReplyToMode ||
         item.originatingChatType,
@@ -94,7 +92,6 @@ function resolveOriginRoutingMetadata(items: FollowupRun[]): OriginRoutingMetada
     originatingTo: source.originatingTo,
     originatingAccountId: source.originatingAccountId,
     originatingThreadId: source.originatingThreadId,
-    originatingChatId: source.originatingChatId,
     originatingReplyToId: source.originatingReplyToId,
     originatingReplyToMode: source.originatingReplyToMode,
     originatingChatType: source.originatingChatType,
@@ -110,7 +107,6 @@ function resolveOriginRoutingMetadata(items: FollowupRun[]): OriginRoutingMetada
 export function resolveFollowupAuthorizationKey(run: FollowupRun["run"]): string {
   return JSON.stringify([
     run.senderId ?? "",
-    JSON.stringify(run.channelContext ?? null),
     run.senderE164 ?? "",
     run.senderIsOwner === true,
     run.execOverrides?.host ?? "",
@@ -133,7 +129,6 @@ export function resolveFollowupDeliveryContextKey(run: FollowupRun): string {
       accountId: run.originatingAccountId,
       threadId: run.originatingThreadId,
     }),
-    run.originatingChatId ?? "",
     resolveFollowupReplyAnchor(run) ?? "",
     run.originatingReplyToMode ?? "",
     normalizeChatType(run.originatingChatType) ?? "",
@@ -454,14 +449,7 @@ function resolveCrossChannelKey(item: FollowupRun): { cross?: true; key?: string
   const threadId = item.originatingThreadId;
   const replyToId = resolveFollowupReplyAnchor(item);
   const chatType = normalizeChatType(item.originatingChatType);
-  if (
-    !channel &&
-    !to &&
-    !accountId &&
-    (threadId == null || threadId === "") &&
-    !item.originatingChatId &&
-    !replyToId
-  ) {
+  if (!channel && !to && !accountId && (threadId == null || threadId === "") && !replyToId) {
     return chatType ? { key: JSON.stringify(["unresolved", chatType]) } : {};
   }
   if (!isRoutableChannel(channel) || !to) {
@@ -509,7 +497,6 @@ export function createOverflowSummaryRetrySource(source: FollowupRun): FollowupR
     originatingTo: source.originatingTo,
     originatingAccountId: source.originatingAccountId,
     originatingThreadId: source.originatingThreadId,
-    originatingChatId: source.originatingChatId,
     originatingReplyToId: source.originatingReplyToId,
     originatingReplyToMode: source.originatingReplyToMode,
     originatingChatType: source.originatingChatType,

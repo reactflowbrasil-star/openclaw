@@ -340,13 +340,12 @@ export const updateHandlers: GatewayRequestHandlers = {
       meta: sentinelMeta,
     });
 
-    let sentinelPersisted: boolean;
+    let sentinelPath: string | null;
     try {
-      await writeRestartSentinel(payload);
-      sentinelPersisted = true;
+      sentinelPath = await writeRestartSentinel(payload);
       recordLatestUpdateRestartSentinel(payload);
     } catch {
-      sentinelPersisted = false;
+      sentinelPath = null;
     }
 
     // Only restart the gateway when the update actually succeeded.
@@ -392,7 +391,7 @@ export const updateHandlers: GatewayRequestHandlers = {
         ...(handoff ? { handoff } : {}),
         restart,
         sentinel: {
-          persisted: sentinelPersisted,
+          path: sentinelPath,
           payload,
         },
       },

@@ -229,14 +229,16 @@ export function resolveEmbeddedAttemptToolConstructionPlan(params: {
   };
 }
 
-function shouldCreateBundleRuntimeForAttempt(
-  params: {
-    toolsEnabled: boolean;
-    disableTools?: boolean;
-    toolsAllow?: string[];
-  },
-  matchesAllowlist: (normalizedToolName: string) => boolean,
-): boolean {
+/**
+ * Decides whether the bundled MCP runtime is needed for this attempt. Bundle
+ * runtime creation follows explicit bundle/plugin allowlist names rather than
+ * generic local tool names.
+ */
+export function shouldCreateBundleMcpRuntimeForAttempt(params: {
+  toolsEnabled: boolean;
+  disableTools?: boolean;
+  toolsAllow?: string[];
+}): boolean {
   if (!params.toolsEnabled || params.disableTools === true) {
     return false;
   }
@@ -249,20 +251,8 @@ function shouldCreateBundleRuntimeForAttempt(
   if (hasWildcardToolAllowlist(params.toolsAllow)) {
     return true;
   }
-  return params.toolsAllow.some((toolName) => matchesAllowlist(normalizeToolName(toolName)));
-}
-
-/**
- * Decides whether the bundled MCP runtime is needed for this attempt. Bundle
- * runtime creation follows explicit bundle/plugin allowlist names rather than
- * generic local tool names.
- */
-export function shouldCreateBundleMcpRuntimeForAttempt(params: {
-  toolsEnabled: boolean;
-  disableTools?: boolean;
-  toolsAllow?: string[];
-}): boolean {
-  return shouldCreateBundleRuntimeForAttempt(params, (normalized) => {
+  return params.toolsAllow.some((toolName) => {
+    const normalized = normalizeToolName(toolName);
     return isBundleMcpAllowlistName(normalized) || isPluginGroupAllowlistName(normalized);
   });
 }
@@ -277,7 +267,20 @@ export function shouldCreateBundleLspRuntimeForAttempt(params: {
   disableTools?: boolean;
   toolsAllow?: string[];
 }): boolean {
-  return shouldCreateBundleRuntimeForAttempt(params, (normalized) => {
+  if (!params.toolsEnabled || params.disableTools === true) {
+    return false;
+  }
+  if (!params.toolsAllow) {
+    return true;
+  }
+  if (params.toolsAllow.length === 0) {
+    return false;
+  }
+  if (hasWildcardToolAllowlist(params.toolsAllow)) {
+    return true;
+  }
+  return params.toolsAllow.some((toolName) => {
+    const normalized = normalizeToolName(toolName);
     return normalized.startsWith("lsp_");
   });
 }

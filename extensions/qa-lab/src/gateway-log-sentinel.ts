@@ -144,7 +144,7 @@ function lineNumberForOffset(logs: string, offset: number) {
   return logs.slice(0, offset).split(/\r?\n/u).length;
 }
 
-export function extractGatewayMessageText(message: Record<string, unknown>) {
+function extractMessageText(message: Record<string, unknown>) {
   const rawContent = message.content;
   if (typeof rawContent === "string") {
     return rawContent.trim();
@@ -274,7 +274,7 @@ export function createDirectReplyTranscriptSentinelScanner() {
       if (message.role !== "assistant") {
         return;
       }
-      const text = extractGatewayMessageText(message);
+      const text = extractMessageText(message);
       if (text) {
         lastAssistantText = text;
       }

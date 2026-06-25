@@ -3,6 +3,11 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  listSessionEntries as listAccessorSessionEntries,
+  loadSessionEntry,
+  readSessionUpdatedAt as readAccessorSessionUpdatedAt,
+} from "../config/sessions/session-accessor.js";
+import {
   getSessionEntry,
   listSessionEntries,
   readSessionUpdatedAt,
@@ -10,17 +15,12 @@ import {
   resolvePluginConfigObject,
   type OpenClawConfig,
 } from "./config-runtime.js";
-import {
-  getSessionEntry as getSessionStoreEntry,
-  listSessionEntries as listSessionStoreEntries,
-  readSessionUpdatedAt as readSessionStoreUpdatedAt,
-} from "./session-store-runtime.js";
 
 describe("config-runtime session read exports", () => {
-  it("re-exports the session-store runtime seam wrappers", () => {
-    expect(getSessionEntry).toBe(getSessionStoreEntry);
-    expect(listSessionEntries).toBe(listSessionStoreEntries);
-    expect(readSessionUpdatedAt).toBe(readSessionStoreUpdatedAt);
+  it("routes read helpers through the session accessor seam", () => {
+    expect(getSessionEntry).toBe(loadSessionEntry);
+    expect(listSessionEntries).toBe(listAccessorSessionEntries);
+    expect(readSessionUpdatedAt).toBe(readAccessorSessionUpdatedAt);
   });
 });
 

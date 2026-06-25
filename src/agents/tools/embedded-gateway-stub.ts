@@ -15,10 +15,6 @@ import type {
 } from "../../gateway/session-transcript-readers.js";
 import type { SessionsListResult } from "../../gateway/session-utils.types.js";
 import type { SessionsResolveResult } from "../../gateway/sessions-resolve.js";
-import {
-  normalizeFastMode,
-  type FastMode,
-} from "@openclaw/normalization-core/string-coerce";
 import { parseAgentSessionKey } from "../../routing/session-key.js";
 import { readPositiveIntegerParam } from "./common.js";
 
@@ -134,7 +130,7 @@ async function handleChatHistory(params: Record<string, unknown>): Promise<{
   sessionId: string | undefined;
   messages: unknown[];
   thinkingLevel?: string;
-  fastMode?: FastMode;
+  fastMode?: boolean;
   verboseLevel?: string;
 }> {
   const rt = await getRuntime();
@@ -159,22 +155,14 @@ async function handleChatHistory(params: Record<string, unknown>): Promise<{
   const requested = typeof limit === "number" ? limit : defaultLimit;
   const max = Math.min(hardMax, requested);
   const maxHistoryBytes = rt.getMaxChatHistoryMessagesBytes();
-  const sessionEntry =
-    typeof entry?.sessionId === "string"
-      ? {
-          sessionId: entry.sessionId,
-          ...(typeof entry.sessionFile === "string" ? { sessionFile: entry.sessionFile } : {}),
-        }
-      : undefined;
 
   const localMessages =
     sessionId && storePath
       ? await rt.readSessionMessagesAsync(
           {
             agentId: sessionAgentId,
-            sessionEntry,
+            sessionFile: entry?.sessionFile as string | undefined,
             sessionId,
-            sessionKey,
             storePath,
           },
           {
@@ -215,7 +203,7 @@ async function handleChatHistory(params: Record<string, unknown>): Promise<{
     sessionId,
     messages: bounded.messages,
     thinkingLevel: entry?.thinkingLevel as string | undefined,
-    fastMode: normalizeFastMode(entry?.fastMode),
+    fastMode: entry?.fastMode as boolean | undefined,
     verboseLevel: entry?.verboseLevel as string | undefined,
   };
 }

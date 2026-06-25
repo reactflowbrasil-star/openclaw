@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { loadPluginManifestRegistry } from "./manifest-registry.js";
 import {
-  loadBundledWebFetchProviderEntriesFromDir,
-  loadBundledWebSearchProviderEntriesFromDir,
+  hasBundledWebFetchProviderPublicArtifact,
+  hasBundledWebSearchProviderPublicArtifact,
 } from "./web-provider-public-artifacts.explicit.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -45,19 +45,15 @@ function bundledPluginIdsWithContract(
 }
 
 describe("web provider public artifacts", () => {
-  it("loads public artifacts for every bundled web provider declared in manifests", () => {
+  it("has public artifacts for every bundled web provider declared in manifests", () => {
     expect(webSearchPluginIds).not.toHaveLength(0);
     for (const pluginId of webSearchPluginIds) {
-      expect(
-        loadBundledWebSearchProviderEntriesFromDir({ dirName: pluginId, pluginId }),
-      ).not.toBeNull();
+      expect(hasBundledWebSearchProviderPublicArtifact(pluginId)).toBe(true);
     }
 
     expect(webFetchPluginIds).not.toHaveLength(0);
     for (const pluginId of webFetchPluginIds) {
-      expect(
-        loadBundledWebFetchProviderEntriesFromDir({ dirName: pluginId, pluginId }),
-      ).not.toBeNull();
+      expect(hasBundledWebFetchProviderPublicArtifact(pluginId)).toBe(true);
     }
   });
 

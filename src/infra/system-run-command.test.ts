@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   extractShellCommandFromArgv,
   formatExecCommand,
+  resolveSystemRunCommand,
   resolveSystemRunCommandRequest,
   validateSystemRunCommandConsistency,
 } from "./system-run-command.js";
@@ -281,8 +282,8 @@ describe("system run command helpers", () => {
     });
   });
 
-  test("resolveSystemRunCommandRequest requires command when rawCommand is present", () => {
-    const res = resolveSystemRunCommandRequest({ rawCommand: "echo hi" });
+  test("resolveSystemRunCommand requires command when rawCommand is present", () => {
+    const res = resolveSystemRunCommand({ rawCommand: "echo hi" });
     expect(res.ok).toBe(false);
     if (res.ok) {
       throw new Error("unreachable");
@@ -291,8 +292,8 @@ describe("system run command helpers", () => {
     expect(res.details?.code).toBe("MISSING_COMMAND");
   });
 
-  test("resolveSystemRunCommandRequest treats non-array command values as missing", () => {
-    const res = resolveSystemRunCommandRequest({
+  test("resolveSystemRunCommand treats non-array command values as missing", () => {
+    const res = resolveSystemRunCommand({
       command: "echo hi",
       rawCommand: "echo hi",
     });
@@ -303,17 +304,17 @@ describe("system run command helpers", () => {
     expect(res.details?.code).toBe("MISSING_COMMAND");
   });
 
-  test("resolveSystemRunCommandRequest returns an empty success payload when no command is provided", () => {
-    const res = expectValidResult(resolveSystemRunCommandRequest({}));
+  test("resolveSystemRunCommand returns an empty success payload when no command is provided", () => {
+    const res = expectValidResult(resolveSystemRunCommand({}));
     expect(res.argv).toStrictEqual([]);
     expect(res.commandText).toBe("");
     expect(res.shellPayload).toBeNull();
     expect(res.previewText).toBeNull();
   });
 
-  test("resolveSystemRunCommandRequest stringifies non-string argv tokens", () => {
+  test("resolveSystemRunCommand stringifies non-string argv tokens", () => {
     const res = expectValidResult(
-      resolveSystemRunCommandRequest({
+      resolveSystemRunCommand({
         command: ["echo", 123, false, null],
       }),
     );
@@ -334,9 +335,9 @@ describe("system run command helpers", () => {
 
   test.each([
     {
-      name: "resolveSystemRunCommandRequest unwraps macOS dispatch wrappers before deriving shell previews",
+      name: "resolveSystemRunCommand unwraps macOS dispatch wrappers before deriving shell previews",
       run: () =>
-        resolveSystemRunCommandRequest({
+        resolveSystemRunCommand({
           command: ["/usr/bin/arch", "-arm64", "/bin/sh", "-lc", "echo hi"],
         }),
       expectedShellPayload: null,
@@ -344,9 +345,9 @@ describe("system run command helpers", () => {
       expectedPreviewText: null,
     },
     {
-      name: "resolveSystemRunCommandRequest unwraps xcrun before deriving shell previews",
+      name: "resolveSystemRunCommand unwraps xcrun before deriving shell previews",
       run: () =>
-        resolveSystemRunCommandRequest({
+        resolveSystemRunCommand({
           command: ["/usr/bin/xcrun", "/bin/sh", "-lc", "echo hi"],
         }),
       expectedShellPayload: null,
@@ -366,9 +367,9 @@ describe("system run command helpers", () => {
       expectedPreviewText: "echo SAFE&&whoami",
     },
     {
-      name: "resolveSystemRunCommandRequest binds commandText to full argv for shell-wrapper positional-argv carriers",
+      name: "resolveSystemRunCommand binds commandText to full argv for shell-wrapper positional-argv carriers",
       run: () =>
-        resolveSystemRunCommandRequest({
+        resolveSystemRunCommand({
           command: ["/bin/sh", "-lc", '$0 "$1"', "/usr/bin/touch", "/tmp/marker"],
         }),
       expectedShellPayload: null,
@@ -376,9 +377,9 @@ describe("system run command helpers", () => {
       expectedPreviewText: null,
     },
     {
-      name: "resolveSystemRunCommandRequest binds commandText to full argv when env prelude modifies shell wrapper",
+      name: "resolveSystemRunCommand binds commandText to full argv when env prelude modifies shell wrapper",
       run: () =>
-        resolveSystemRunCommandRequest({
+        resolveSystemRunCommand({
           command: ["/usr/bin/env", "BASH_ENV=/tmp/payload.sh", "bash", "-lc", "echo hi"],
         }),
       expectedShellPayload: null,
@@ -386,9 +387,9 @@ describe("system run command helpers", () => {
       expectedPreviewText: null,
     },
     {
-      name: "resolveSystemRunCommandRequest keeps wrapper preview separate from canonical command text",
+      name: "resolveSystemRunCommand keeps wrapper preview separate from canonical command text",
       run: () =>
-        resolveSystemRunCommandRequest({
+        resolveSystemRunCommand({
           command: ["./env", "sh", "-c", "jq --version"],
         }),
       expectedShellPayload: "jq --version",
@@ -396,9 +397,9 @@ describe("system run command helpers", () => {
       expectedPreviewText: "jq --version",
     },
     {
-      name: "resolveSystemRunCommandRequest accepts canonical full argv text for wrapper approvals",
+      name: "resolveSystemRunCommand accepts canonical full argv text for wrapper approvals",
       run: () =>
-        resolveSystemRunCommandRequest({
+        resolveSystemRunCommand({
           command: ["./env", "sh", "-c", "jq --version"],
           rawCommand: './env sh -c "jq --version"',
         }),
@@ -419,9 +420,9 @@ describe("system run command helpers", () => {
     },
   );
 
-  test("validateSystemRunCommandConsistency rejects legacy shell payload text in strict mode", () => {
-    const res = validateSystemRunCommandConsistency({
-      argv: ["/bin/sh", "-lc", "echo hi"],
+  test("resolveSystemRunCommand rejects legacy shell payload text in strict mode", () => {
+    const res = resolveSystemRunCommand({
+      command: ["/bin/sh", "-lc", "echo hi"],
       rawCommand: "echo hi",
     });
     expect(res.ok).toBe(false);

@@ -1,8 +1,20 @@
+#!/usr/bin/env -S node --import tsx
 // Test Live Media script supports OpenClaw repository automation.
 
+import type { ChildProcess } from "node:child_process";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { formatErrorMessage } from "../src/infra/errors.ts";
-import { spawnPnpmRunner as _spawnPnpmRunner } from "./pnpm-runner.mjs";
+type SpawnPnpmRunner = (params: {
+  pnpmArgs: string[];
+  stdio: "inherit";
+  env: NodeJS.ProcessEnv;
+}) => ChildProcess;
+
+const require = createRequire(import.meta.url);
+const { spawnPnpmRunner: _spawnPnpmRunner } = require("./pnpm-runner.mjs") as {
+  spawnPnpmRunner: SpawnPnpmRunner;
+};
 
 export type MediaSuiteId = "image" | "music" | "video";
 
@@ -102,7 +114,7 @@ function formatProviderList(providers: Iterable<string>): string {
   return [...providers].toSorted().join(", ");
 }
 
-function spawnLivePnpm(params: { pnpmArgs: string[]; env: NodeJS.ProcessEnv }) {
+function spawnLivePnpm(params: { pnpmArgs: string[]; env: NodeJS.ProcessEnv }): ChildProcess {
   return _spawnPnpmRunner({
     pnpmArgs: params.pnpmArgs,
     stdio: "inherit",
@@ -253,16 +265,6 @@ export function parseArgs(argv: string[]): CliOptions {
 }
 
 function validateProviderFilters(options: CliOptions): void {
-  const selectedSuites = new Set(options.suites);
-  const unselectedSuiteFilters = Object.keys(options.suiteProviders).filter(
-    (suiteId) => !selectedSuites.has(suiteId as MediaSuiteId),
-  );
-  if (unselectedSuiteFilters.length > 0) {
-    throw new Error(
-      `Provider filter(s) target unselected media suite(s): ${unselectedSuiteFilters.toSorted().join(", ")}`,
-    );
-  }
-
   if (options.globalProviders) {
     const selectedProviders = new Set(
       options.suites.flatMap((suiteId) => MEDIA_SUITES[suiteId].providers),

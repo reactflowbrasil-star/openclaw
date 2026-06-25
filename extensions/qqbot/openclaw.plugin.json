@@ -2,7 +2,6 @@
   "id": "qqbot",
   "name": "QQ Bot",
   "description": "OpenClaw QQ Bot channel plugin for group and direct-message workflows.",
-  "icon": "https://cdn.simpleicons.org/qq",
   "activation": {
     "onStartup": false
   },
@@ -61,27 +60,6 @@
       "secretInput": {
         "anyOf": [{ "type": "string", "minLength": 1 }, { "$ref": "#/$defs/secretRef" }]
       },
-      "group": {
-        "type": "object",
-        "additionalProperties": true,
-        "properties": {
-          "requireMention": { "type": "boolean" },
-          "commandLevel": {
-            "type": "string",
-            "enum": ["all", "safety", "strict"]
-          },
-          "ignoreOtherMentions": { "type": "boolean" },
-          "historyLimit": { "type": "number" },
-          "name": { "type": "string" },
-          "prompt": { "type": "string" }
-        }
-      },
-      "groups": {
-        "type": "object",
-        "additionalProperties": {
-          "$ref": "#/$defs/group"
-        }
-      },
       "account": {
         "type": "object",
         "additionalProperties": true,
@@ -129,8 +107,7 @@
                 }
               }
             ]
-          },
-          "groups": { "$ref": "#/$defs/groups" }
+          }
         }
       }
     },
@@ -186,8 +163,7 @@
           "$ref": "#/$defs/account"
         }
       },
-      "defaultAccount": { "type": "string" },
-      "groups": { "$ref": "#/$defs/groups" }
+      "defaultAccount": { "type": "string" }
     }
   }
 }

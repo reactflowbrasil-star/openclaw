@@ -42,11 +42,6 @@ export type NpmViewFields = {
   tarball?: string;
 };
 
-type FetchWithRetryResult = {
-  response: Response;
-  signal: AbortSignal;
-};
-
 type WorkflowRunSummary = {
   id: string;
   label: string;
@@ -267,19 +262,17 @@ async function fetchWithRetry(
   url: string,
   options: RequestInit,
   attempts: number,
-): Promise<FetchWithRetryResult> {
+): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const signal = AbortSignal.timeout(CLAWHUB_REQUEST_TIMEOUT_MS);
       const response = await fetch(url, {
         ...options,
-        signal,
+        signal: AbortSignal.timeout(CLAWHUB_REQUEST_TIMEOUT_MS),
       });
       if (response.status !== 429 && response.status < 500) {
-        return { response, signal };
+        return response;
       }
-      await cancelResponseBody(response);
       lastError = new Error(`HTTP ${response.status}`);
     } catch (error) {
       lastError = error;
@@ -294,38 +287,25 @@ async function fetchWithRetry(
   throw new Error(`${url} did not return a stable response: ${message}`);
 }
 
-async function cancelResponseBody(response: Response): Promise<void> {
-  await response.body?.cancel().catch(() => undefined);
-}
-
 async function fetchJsonWithRetry(url: string): Promise<unknown> {
-  const { response, signal } = await fetchWithRetry(
-    url,
-    { headers: { accept: "application/json" } },
-    5,
-  );
+  const response = await fetchWithRetry(url, { headers: { accept: "application/json" } }, 5);
   if (!response.ok) {
     throw new Error(`${url} returned HTTP ${response.status}.`);
   }
-  return await readBoundedJsonResponse(response, url, undefined, { signal });
+  return await readBoundedJsonResponse(response, url);
 }
 
 export async function readBoundedJsonResponse(
   response: Response,
   label: string,
   maxBytes = CLAWHUB_RESPONSE_BODY_MAX_BYTES,
-  options: { signal?: AbortSignal } = {},
 ): Promise<unknown> {
-  return parseJson(await readBoundedResponseText(response, label, maxBytes, options), label);
+  return parseJson(await readBoundedResponseText(response, label, maxBytes), label);
 }
 
-export async function fetchStatusWithRetry(url: string, method: "GET" | "HEAD"): Promise<number> {
-  const { response } = await fetchWithRetry(url, { method, redirect: "manual" }, 5);
-  try {
-    return response.status;
-  } finally {
-    await cancelResponseBody(response);
-  }
+async function fetchStatusWithRetry(url: string, method: "GET" | "HEAD"): Promise<number> {
+  const response = await fetchWithRetry(url, { method, redirect: "manual" }, 5);
+  return response.status;
 }
 
 async function verifyNpmPackage(

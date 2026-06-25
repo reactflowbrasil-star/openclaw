@@ -3,7 +3,6 @@ import path from "node:path";
 import { resolveRepoRelativeOutputDir } from "../cli-paths.js";
 import type { QaProviderMode } from "../run-config.js";
 import { normalizeQaProviderMode } from "../run-config.js";
-import { createLiveTransportQaRunId } from "./live-transport-artifacts.js";
 import type { LiveTransportQaCommandOptions } from "./live-transport-cli.js";
 
 export function resolveLiveTransportQaRunOptions(
@@ -16,7 +15,7 @@ export function resolveLiveTransportQaRunOptions(
   const repoRoot = path.resolve(opts.repoRoot ?? process.cwd());
   const outputDir =
     resolveRepoRelativeOutputDir(repoRoot, opts.outputDir) ??
-    path.join(repoRoot, ".artifacts", "qa-e2e", `matrix-${createLiveTransportQaRunId()}`);
+    path.join(repoRoot, ".artifacts", "qa-e2e", `matrix-${Date.now().toString(36)}`);
   return {
     repoRoot,
     outputDir,

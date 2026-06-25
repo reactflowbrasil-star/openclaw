@@ -554,7 +554,7 @@ async function processAuthorizedSynologyWebhook(params: {
       log: params.log,
     });
 
-    const reply = await params.deliver({
+    const deliverPromise = params.deliver({
       body: params.message.body,
       from: authorizedWebhookUserId,
       senderName: params.message.payload.username,
@@ -564,6 +564,10 @@ async function processAuthorizedSynologyWebhook(params: {
       commandAuthorized: params.message.commandAuthorized,
       chatUserId: deliveryUserId,
     });
+    const timeoutPromise = new Promise<null>((_, reject) => {
+      setTimeout(() => reject(new Error("Agent response timeout (120s)")), 120_000);
+    });
+    const reply = await Promise.race([deliverPromise, timeoutPromise]);
     if (!reply) {
       return;
     }

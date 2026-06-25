@@ -15,14 +15,6 @@ function restoreEnvVar(name: string, value: string | undefined): void {
   }
 }
 
-function jsonResponse(payload: unknown, init: ResponseInit = {}): Response {
-  return new Response(JSON.stringify(payload), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
-}
-
 async function withLiveChutesDiscovery<T>(
   fetchMock: ReturnType<typeof vi.fn>,
   run: () => Promise<T>,
@@ -53,11 +45,12 @@ async function withLiveChutesDiscovery<T>(
 function createAuthEchoFetchMock() {
   return vi.fn().mockImplementation((_url, init?: { headers?: HeadersInit }) => {
     const auth = readAuthorizationHeader(init);
-    return Promise.resolve(
-      jsonResponse({
+    return Promise.resolve({
+      ok: true,
+      json: async () => ({
         data: [{ id: auth ? `${auth}-model` : "public-model" }],
       }),
-    );
+    });
   });
 }
 
@@ -131,8 +124,9 @@ describe("chutes-models", () => {
   });
 
   it("discoverChutesModels correctly maps API response when not in test env", async () => {
-    const mockFetch = vi.fn().mockResolvedValue(
-      jsonResponse({
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
         data: [
           { id: "zai-org/GLM-4.7-TEE" },
           {
@@ -146,7 +140,7 @@ describe("chutes-models", () => {
           { id: "new-provider/simple-model" },
         ],
       }),
-    );
+    });
     await withLiveChutesDiscovery(mockFetch, async () => {
       const models = await discoverChutesModels("test-token-real-fetch");
       expect(models.length).toBeGreaterThan(0);
@@ -164,8 +158,9 @@ describe("chutes-models", () => {
   });
 
   it("falls back from malformed live token metadata", async () => {
-    const mockFetch = vi.fn().mockResolvedValue(
-      jsonResponse({
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
         data: [
           {
             id: "provider/bad-window",
@@ -179,7 +174,7 @@ describe("chutes-models", () => {
           },
         ],
       }),
-    );
+    });
 
     await withLiveChutesDiscovery(mockFetch, async () => {
       const models = await discoverChutesModels("malformed-token-metadata");
@@ -200,10 +195,14 @@ describe("chutes-models", () => {
   it("discoverChutesModels retries without auth on 401", async () => {
     const mockFetch = vi.fn().mockImplementation((_url, init?: { headers?: HeadersInit }) => {
       if (readAuthorizationHeader(init) === "Bearer test-token-error") {
-        return Promise.resolve(new Response("", { status: 401 }));
+        return Promise.resolve({
+          ok: false,
+          status: 401,
+        });
       }
-      return Promise.resolve(
-        jsonResponse({
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
           data: [
             {
               id: "Qwen/Qwen3-32B",
@@ -233,7 +232,7 @@ describe("chutes-models", () => {
             },
           ],
         }),
-      );
+      });
     });
     await withLiveChutesDiscovery(mockFetch, async () => {
       const models = await discoverChutesModels("test-token-error");
@@ -243,7 +242,10 @@ describe("chutes-models", () => {
   });
 
   it("does not cache fallback static catalog for non-OK responses", async () => {
-    const mockFetch = vi.fn().mockResolvedValue(new Response("", { status: 503 }));
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+    });
 
     await withLiveChutesDiscovery(mockFetch, async () => {
       const first = await discoverChutesModels("chutes-fallback-token");
@@ -258,24 +260,27 @@ describe("chutes-models", () => {
     const mockFetch = vi.fn().mockImplementation((_url, init?: { headers?: HeadersInit }) => {
       const auth = readAuthorizationHeader(init);
       if (auth === "Bearer chutes-token-a") {
-        return Promise.resolve(
-          jsonResponse({
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
             data: [{ id: "private/model-a" }],
           }),
-        );
+        });
       }
       if (auth === "Bearer chutes-token-b") {
-        return Promise.resolve(
-          jsonResponse({
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
             data: [{ id: "private/model-b" }],
           }),
-        );
+        });
       }
-      return Promise.resolve(
-        jsonResponse({
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
           data: [{ id: "public/model" }],
         }),
-      );
+      });
     });
     await withLiveChutesDiscovery(mockFetch, async () => {
       const modelsA = await discoverChutesModels("chutes-token-a");
@@ -320,13 +325,17 @@ describe("chutes-models", () => {
   it("does not cache 401 fallback under the failed token key", async () => {
     const mockFetch = vi.fn().mockImplementation((_url, init?: { headers?: HeadersInit }) => {
       if (readAuthorizationHeader(init) === "Bearer failed-token") {
-        return Promise.resolve(new Response("", { status: 401 }));
+        return Promise.resolve({
+          ok: false,
+          status: 401,
+        });
       }
-      return Promise.resolve(
-        jsonResponse({
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
           data: [{ id: "public/model" }],
         }),
-      );
+      });
     });
     await withLiveChutesDiscovery(mockFetch, async () => {
       await discoverChutesModels("failed-token");

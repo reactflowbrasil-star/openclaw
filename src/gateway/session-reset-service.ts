@@ -800,9 +800,8 @@ export async function emitGatewayBeforeResetPluginHook(params: {
       messages = await readSessionMessagesAsync(
         {
           agentId,
-          sessionEntry: params.entry,
+          sessionFile,
           sessionId,
-          sessionKey,
           storePath: params.storePath,
         },
         {

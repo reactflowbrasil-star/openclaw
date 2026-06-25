@@ -1,7 +1,6 @@
 // Spawn utilities configure child processes and normalize spawned process handles.
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { spawn } from "node:child_process";
-import { toErrorObject } from "../infra/errors.js";
 
 export type SpawnFallback = {
   label: string;
@@ -66,7 +65,7 @@ async function spawnAndWaitForSpawn(
       }
       settled = true;
       cleanup();
-      reject(toErrorObject(err, "Non-Error rejection"));
+      reject(toLintErrorObject(err, "Non-Error rejection"));
     };
     const onSpawn = () => {
       finishResolve();
@@ -118,4 +117,18 @@ export async function spawnWithFallback(
   }
 
   throw lastError;
+}
+
+function toLintErrorObject(value: unknown, fallbackMessage: string): Error {
+  if (value instanceof Error) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return new Error(value);
+  }
+  const error = new Error(fallbackMessage, { cause: value });
+  if ((typeof value === "object" && value !== null) || typeof value === "function") {
+    Object.assign(error, value);
+  }
+  return error;
 }

@@ -3,8 +3,9 @@
  */
 import { normalizeProviderId } from "@openclaw/model-catalog-core/provider-id";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+
 import { resolveStorePath } from "../config/sessions/paths.js";
-import { loadSessionEntry, patchSessionEntry } from "../config/sessions/session-accessor.js";
+import { loadSessionStore, updateSessionStore } from "../config/sessions/store.js";
 import {
   normalizeStoredOverrideModel,
   resolveDefaultModelForAgent,
@@ -43,12 +44,10 @@ export function resolveLiveSessionModelSelection(params: {
   const storePath = resolveStorePath(cfg.session?.store, {
     agentId,
   });
-  const entry = loadSessionEntry({
-    storePath,
-    sessionKey,
+  const entry = loadSessionStore(storePath, {
     hydrateSkillPromptRefs: false,
-    readConsistency: "latest",
-  });
+    skipCache: true,
+  })[sessionKey];
   const normalizedSelection = normalizeStoredOverrideModel({
     providerOverride: entry?.providerOverride,
     modelOverride: entry?.modelOverride,
@@ -151,13 +150,11 @@ export function shouldSwitchToLiveModel(params: {
   const storePath = resolveStorePath(cfg.session?.store, {
     agentId: params.agentId?.trim(),
   });
-  const entry = loadSessionEntry({
-    storePath,
-    sessionKey,
+  const entry = loadSessionStore(storePath, {
     hydrateSkillPromptRefs: false,
+    skipCache: true,
     clone: false,
-    readConsistency: "latest",
-  });
+  })[sessionKey];
   if (!entry?.liveModelSwitchPending) {
     return undefined;
   }
@@ -214,13 +211,10 @@ export async function clearLiveModelSwitchPending(params: {
   if (!storePath) {
     return;
   }
-  await patchSessionEntry(
-    { storePath, sessionKey },
-    (entry) => {
-      const next = { ...entry };
-      delete next.liveModelSwitchPending;
-      return next;
-    },
-    { replaceEntry: true },
-  );
+  await updateSessionStore(storePath, (store) => {
+    const entry = store[sessionKey];
+    if (entry) {
+      delete entry.liveModelSwitchPending;
+    }
+  });
 }

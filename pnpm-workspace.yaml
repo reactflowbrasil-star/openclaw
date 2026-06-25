@@ -7,7 +7,6 @@ packages:
 minimumReleaseAge: 2880
 
 minimumReleaseAgeExclude:
-  - "@openclaw/crabline@0.1.0"
   - "@openclaw/fs-safe@0.3.0"
   - "@openclaw/proxyline@0.3.3"
   - "acpx"
@@ -135,13 +134,12 @@ allowBuilds:
   "@discordjs/opus": false
   esbuild: true
   koffi: false
-  node-llama-cpp: false
+  node-llama-cpp: true
   protobufjs: true
   tree-sitter-bash: false
   openclaw: true
   "@openclaw/proxyline": true
   clawpdf: true
-  "@openclaw/crabline": true
   rastermill: true
 
 packageExtensions:

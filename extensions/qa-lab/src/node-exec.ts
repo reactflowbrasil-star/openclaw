@@ -2,7 +2,6 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
-import { resolveQaWindowsSystem32ExePath } from "./windows-system-tools.js";
 
 type ExecFileAsync = (
   file: string,
@@ -40,8 +39,7 @@ export async function resolveQaNodeExecPath(params?: {
     return execPath;
   }
 
-  const locator =
-    platform === "win32" ? resolveQaWindowsSystem32ExePath("where.exe", params?.env) : "which";
+  const locator = platform === "win32" ? "where" : "which";
   const execFileImpl = params?.execFileImpl ?? execFileAsync;
   let stdout;
   try {

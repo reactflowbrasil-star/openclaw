@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { OpenClawCrablineChannelDriverSelection } from "@openclaw/crabline";
 import { sleep } from "openclaw/plugin-sdk/runtime-env";
 import { appendRegularFile } from "openclaw/plugin-sdk/security-runtime";
 import { uniqueStrings } from "openclaw/plugin-sdk/string-coerce-runtime";
@@ -80,8 +79,6 @@ type QaMultipassPlan = {
   fastMode?: boolean;
   thinkingDefault?: string;
   runtimePair?: [RuntimeId, RuntimeId];
-  channelDriverSelection?: OpenClawCrablineChannelDriverSelection;
-  enabledPluginIds?: string[];
   scenarioIds: string[];
   forwardedEnv: Record<string, string>;
   hostCodexHomePath?: string;
@@ -245,8 +242,6 @@ export function createQaMultipassPlan(params: {
   scenarioIds?: string[];
   concurrency?: number;
   runtimePair?: [RuntimeId, RuntimeId];
-  channelDriverSelection?: OpenClawCrablineChannelDriverSelection;
-  enabledPluginIds?: string[];
   image?: string;
   cpus?: number;
   memory?: string;
@@ -254,9 +249,6 @@ export function createQaMultipassPlan(params: {
 }) {
   const outputDir = params.outputDir ?? createQaMultipassOutputDir(params.repoRoot);
   const scenarioIds = uniqueStrings(params.scenarioIds ?? []);
-  const enabledPluginIds = uniqueStrings(
-    (params.enabledPluginIds ?? []).map((pluginId) => pluginId.trim()).filter(Boolean),
-  );
   const transportId = params.transportId?.trim() || "qa-channel";
   const providerMode = params.providerMode ?? DEFAULT_QA_LIVE_PROVIDER_MODE;
   const provider = getQaProvider(providerMode);
@@ -290,15 +282,6 @@ export function createQaMultipassPlan(params: {
       ...(params.allowFailures ? ["--allow-failures"] : []),
       ...(params.concurrency ? ["--concurrency", String(params.concurrency)] : []),
       ...(params.runtimePair ? ["--runtime-pair", params.runtimePair.join(",")] : []),
-      ...(params.channelDriverSelection
-        ? [
-            "--channel-driver",
-            params.channelDriverSelection.channelDriver,
-            "--channel",
-            params.channelDriverSelection.channel,
-          ]
-        : []),
-      ...enabledPluginIds.flatMap((pluginId) => ["--enable-plugin", pluginId]),
     ],
     scenarioIds,
   );
@@ -324,8 +307,6 @@ export function createQaMultipassPlan(params: {
     fastMode: params.fastMode,
     thinkingDefault: params.thinkingDefault,
     runtimePair: params.runtimePair,
-    channelDriverSelection: params.channelDriverSelection,
-    enabledPluginIds,
     scenarioIds,
     forwardedEnv,
     hostCodexHomePath,
@@ -575,8 +556,6 @@ export async function runQaMultipass(params: {
   scenarioIds?: string[];
   concurrency?: number;
   runtimePair?: [RuntimeId, RuntimeId];
-  channelDriverSelection?: OpenClawCrablineChannelDriverSelection;
-  enabledPluginIds?: string[];
   image?: string;
   cpus?: number;
   memory?: string;

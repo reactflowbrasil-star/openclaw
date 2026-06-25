@@ -5,6 +5,7 @@ import {
   parseIrcPrefix,
   sanitizeIrcOutboundText,
   sanitizeIrcTarget,
+  splitIrcText,
 } from "./protocol.js";
 
 describe("irc protocol", () => {
@@ -36,4 +37,13 @@ describe("irc protocol", () => {
     expect(() => sanitizeIrcTarget(" user")).toThrow(/Invalid IRC target/);
   });
 
+  it("splits long text on boundaries", () => {
+    const chunks = splitIrcText("a ".repeat(300), 120);
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(
+      chunks
+        .map((chunk, index) => ({ index, length: chunk.length }))
+        .filter((chunk) => chunk.length > 120),
+    ).toStrictEqual([]);
+  });
 });

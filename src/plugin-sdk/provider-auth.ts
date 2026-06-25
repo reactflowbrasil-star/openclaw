@@ -200,12 +200,6 @@ function parseCopilotTokenResponse(value: unknown): {
   return { token, expiresAt: expiresAtMs };
 }
 
-async function cancelUnreadResponseBody(response: Response): Promise<void> {
-  if (!response.bodyUsed) {
-    await response.body?.cancel().catch(() => undefined);
-  }
-}
-
 function resolveCopilotProxyHost(proxyEp: string): string | null {
   const trimmed = proxyEp.trim();
   if (!trimmed) {
@@ -306,7 +300,6 @@ export async function resolveCopilotApiToken(params: {
   });
 
   if (!res.ok) {
-    await cancelUnreadResponseBody(res);
     throw new Error(`Copilot token exchange failed: HTTP ${res.status}`);
   }
 

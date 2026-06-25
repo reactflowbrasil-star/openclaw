@@ -1,5 +1,3 @@
-import type { SessionTranscriptReadScope } from "../config/sessions/session-accessor.js";
-import { resolveSessionTranscriptReadTarget } from "../config/sessions/session-accessor.js";
 import type {
   ReadRecentSessionMessagesOptions,
   ReadSessionMessagesAsyncOptions,
@@ -32,7 +30,12 @@ import {
 export type { ReadRecentSessionMessagesOptions, ReadSessionMessagesAsyncOptions };
 export { attachOpenClawTranscriptMeta, capArrayByJsonBytes } from "./session-utils.fs.js";
 
-export type { SessionTranscriptReadScope };
+export type SessionTranscriptReadScope = {
+  agentId?: string;
+  sessionFile?: string;
+  sessionId: string;
+  storePath?: string;
+};
 
 type SessionTitleFields = {
   firstUserMessage: string | null;
@@ -69,40 +72,13 @@ type SessionTranscriptUsageSnapshot = {
   costUsd?: number;
 };
 
-type FileBackedReadScope = {
-  agentId?: string;
-  sessionFile: string;
-  sessionId: string;
-  storePath?: string;
-};
-
-function resolveFileBackedReadScope(scope: SessionTranscriptReadScope): FileBackedReadScope {
-  const target = resolveSessionTranscriptReadTarget(scope);
-  const storePath = resolveConcreteReadStorePath(scope.storePath);
-  return {
-    agentId: target.agentId,
-    sessionFile: target.sessionFile,
-    sessionId: target.sessionId,
-    ...(storePath ? { storePath } : {}),
-  };
-}
-
-function resolveConcreteReadStorePath(storePath: string | undefined): string | undefined {
-  const trimmed = storePath?.trim();
-  if (!trimmed || trimmed === "(multiple)" || trimmed.includes("{agentId}")) {
-    return undefined;
-  }
-  return trimmed;
-}
-
 /** Reads display messages from a session transcript through the reader seam. */
 export function readSessionMessages(scope: SessionTranscriptReadScope): unknown[] {
-  const target = resolveFileBackedReadScope(scope);
   return readSessionMessagesFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
   );
 }
 
@@ -111,13 +87,12 @@ export function readRecentSessionMessages(
   scope: SessionTranscriptReadScope,
   opts?: ReadRecentSessionMessagesOptions,
 ): unknown[] {
-  const target = resolveFileBackedReadScope(scope);
   return readRecentSessionMessagesFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -126,24 +101,22 @@ export function visitSessionMessages(
   scope: SessionTranscriptReadScope,
   visit: (message: unknown, seq: number) => void,
 ): number {
-  const target = resolveFileBackedReadScope(scope);
   return visitSessionMessagesFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     visit,
-    target.agentId,
+    scope.agentId,
   );
 }
 
 /** Counts display messages in a session transcript through the reader seam. */
 export function readSessionMessageCount(scope: SessionTranscriptReadScope): number {
-  const target = resolveFileBackedReadScope(scope);
   return readSessionMessageCountFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
   );
 }
 
@@ -152,13 +125,12 @@ export async function readSessionMessagesAsync(
   scope: SessionTranscriptReadScope,
   opts: ReadSessionMessagesAsyncOptions,
 ): Promise<unknown[]> {
-  const target = resolveFileBackedReadScope(scope);
   return await readSessionMessagesAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -167,13 +139,12 @@ export async function readSessionMessagesWithSourceAsync(
   scope: SessionTranscriptReadScope,
   opts: ReadSessionMessagesAsyncOptions,
 ): Promise<ReadSessionMessagesResult> {
-  const target = resolveFileBackedReadScope(scope);
   return await readSessionMessagesWithSourceAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -182,13 +153,12 @@ export async function readRecentSessionMessagesAsync(
   scope: SessionTranscriptReadScope,
   opts?: ReadRecentSessionMessagesOptions,
 ): Promise<unknown[]> {
-  const target = resolveFileBackedReadScope(scope);
   return await readRecentSessionMessagesAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -198,13 +168,12 @@ export async function readSessionMessageByIdAsync(
   messageId: string,
   opts?: { allowResetArchiveFallback?: boolean },
 ): Promise<ReadSessionMessageByIdResult> {
-  const target = resolveFileBackedReadScope(scope);
   return await readSessionMessageByIdAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     messageId,
-    { ...opts, agentId: target.agentId },
+    { ...opts, agentId: scope.agentId },
   );
 }
 
@@ -214,14 +183,13 @@ export async function visitSessionMessagesAsync(
   visit: (message: unknown, seq: number) => void,
   opts: { mode: "full"; reason: string; cache?: "reuse" | "skip" },
 ): Promise<number> {
-  const target = resolveFileBackedReadScope(scope);
   return await visitSessionMessagesAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     visit,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -229,12 +197,11 @@ export async function visitSessionMessagesAsync(
 export async function readSessionMessageCountAsync(
   scope: SessionTranscriptReadScope,
 ): Promise<number> {
-  const target = resolveFileBackedReadScope(scope);
   return await readSessionMessageCountAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
   );
 }
 
@@ -243,13 +210,12 @@ export function readRecentSessionMessagesWithStats(
   scope: SessionTranscriptReadScope,
   opts: ReadRecentSessionMessagesOptions,
 ): ReadRecentSessionMessagesResult {
-  const target = resolveFileBackedReadScope(scope);
   return readRecentSessionMessagesWithStatsFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -258,13 +224,12 @@ export async function readRecentSessionMessagesWithStatsAsync(
   scope: SessionTranscriptReadScope,
   opts: ReadRecentSessionMessagesOptions,
 ): Promise<ReadRecentSessionMessagesResult> {
-  const target = resolveFileBackedReadScope(scope);
   return await readRecentSessionMessagesWithStatsAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
     opts,
-    target.agentId,
+    scope.agentId,
   );
 }
 
@@ -274,12 +239,11 @@ export function readRecentSessionTranscriptLines(
     maxLines: number;
   },
 ): { lines: string[]; totalLines: number } | null {
-  const target = resolveFileBackedReadScope(params);
   return readRecentSessionTranscriptLinesFile({
-    sessionId: target.sessionId,
-    storePath: target.storePath,
-    sessionFile: target.sessionFile,
-    agentId: target.agentId,
+    sessionId: params.sessionId,
+    storePath: params.storePath,
+    sessionFile: params.sessionFile,
+    agentId: params.agentId,
     maxLines: params.maxLines,
   });
 }
@@ -289,12 +253,11 @@ export function readSessionTitleFieldsFromTranscript(
   scope: SessionTranscriptReadScope,
   opts?: { includeInterSession?: boolean },
 ): SessionTitleFields {
-  const target = resolveFileBackedReadScope(scope);
   return readSessionTitleFieldsFromTranscriptFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     opts,
   );
 }
@@ -304,12 +267,11 @@ export async function readSessionTitleFieldsFromTranscriptAsync(
   scope: SessionTranscriptReadScope,
   opts?: { includeInterSession?: boolean },
 ): Promise<SessionTitleFields> {
-  const target = resolveFileBackedReadScope(scope);
   return await readSessionTitleFieldsFromTranscriptAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     opts,
   );
 }
@@ -319,12 +281,11 @@ export function readFirstUserMessageFromTranscript(
   scope: SessionTranscriptReadScope,
   opts?: { includeInterSession?: boolean },
 ): string | null {
-  const target = resolveFileBackedReadScope(scope);
   return readFirstUserMessageFromTranscriptFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     opts,
   );
 }
@@ -333,12 +294,11 @@ export function readFirstUserMessageFromTranscript(
 export function readLatestSessionUsageFromTranscript(
   scope: SessionTranscriptReadScope,
 ): SessionTranscriptUsageSnapshot | null {
-  const target = resolveFileBackedReadScope(scope);
   return readLatestSessionUsageFromTranscriptFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
   );
 }
 
@@ -346,12 +306,11 @@ export function readLatestSessionUsageFromTranscript(
 export async function readLatestSessionUsageFromTranscriptAsync(
   scope: SessionTranscriptReadScope,
 ): Promise<SessionTranscriptUsageSnapshot | null> {
-  const target = resolveFileBackedReadScope(scope);
   return await readLatestSessionUsageFromTranscriptAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
   );
 }
 
@@ -360,12 +319,11 @@ export async function readRecentSessionUsageFromTranscriptAsync(
   scope: SessionTranscriptReadScope,
   maxBytes: number,
 ): Promise<SessionTranscriptUsageSnapshot | null> {
-  const target = resolveFileBackedReadScope(scope);
   return await readRecentSessionUsageFromTranscriptAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     maxBytes,
   );
 }
@@ -375,12 +333,11 @@ export async function readLatestRecentSessionUsageFromTranscriptAsync(
   scope: SessionTranscriptReadScope,
   maxBytes: number,
 ): Promise<SessionTranscriptUsageSnapshot | null> {
-  const target = resolveFileBackedReadScope(scope);
   return await readLatestRecentSessionUsageFromTranscriptAsyncFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     maxBytes,
   );
 }
@@ -390,12 +347,11 @@ export function readRecentSessionUsageFromTranscript(
   scope: SessionTranscriptReadScope,
   maxBytes: number,
 ): SessionTranscriptUsageSnapshot | null {
-  const target = resolveFileBackedReadScope(scope);
   return readRecentSessionUsageFromTranscriptFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     maxBytes,
   );
 }
@@ -406,12 +362,11 @@ export function readSessionPreviewItemsFromTranscript(
   maxItems: number,
   maxChars: number,
 ): ReturnType<typeof readSessionPreviewItemsFromTranscriptFile> {
-  const target = resolveFileBackedReadScope(scope);
   return readSessionPreviewItemsFromTranscriptFile(
-    target.sessionId,
-    target.storePath,
-    target.sessionFile,
-    target.agentId,
+    scope.sessionId,
+    scope.storePath,
+    scope.sessionFile,
+    scope.agentId,
     maxItems,
     maxChars,
   );

@@ -1,7 +1,10 @@
 // Payload fallback tests cover fallback prompt payloads for isolated cron runs.
 import { describe, expect, it } from "vitest";
-import { makeIsolatedAgentJobFixture, makeIsolatedAgentParamsFixture } from "./job-fixtures.js";
-import { setupRunCronIsolatedAgentTurnSuite } from "./run.suite-helpers.js";
+import {
+  makeIsolatedAgentTurnJob,
+  makeIsolatedAgentTurnParams,
+  setupRunCronIsolatedAgentTurnSuite,
+} from "./run.suite-helpers.js";
 import {
   isCliProviderMock,
   loadRunCronIsolatedAgentTurn,
@@ -41,8 +44,8 @@ describe("runCronIsolatedAgentTurn — payload.fallbacks", () => {
     const dispatchMessage = "SERIALIZATION_PROBE should not be wrapped";
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
-        job: makeIsolatedAgentJobFixture({
+      makeIsolatedAgentTurnParams({
+        job: makeIsolatedAgentTurnJob({
           payload: {
             kind: "agentTurn",
             message:
@@ -89,8 +92,8 @@ describe("runCronIsolatedAgentTurn — payload.fallbacks", () => {
     }
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
-        job: makeIsolatedAgentJobFixture({ payload }),
+      makeIsolatedAgentTurnParams({
+        job: makeIsolatedAgentTurnJob({ payload }),
       }),
     );
 
@@ -124,7 +127,7 @@ describe("runCronIsolatedAgentTurn — payload.fallbacks", () => {
     });
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
+      makeIsolatedAgentTurnParams({
         cfg: {
           agents: {
             defaults: {
@@ -157,7 +160,7 @@ describe("runCronIsolatedAgentTurn — payload.fallbacks", () => {
     mockRunCronFallbackPassthrough();
 
     const result = await runCronIsolatedAgentTurn(
-      makeIsolatedAgentParamsFixture({
+      makeIsolatedAgentTurnParams({
         cfg: {
           agents: {
             defaults: {

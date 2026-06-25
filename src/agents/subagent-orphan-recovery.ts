@@ -296,9 +296,8 @@ export async function recoverOrphanedSubagentSessions(params: {
         const messages = await readSessionMessagesAsync(
           {
             agentId: resolveAgentIdFromSessionKey(childSessionKey),
-            sessionEntry: entry,
+            sessionFile: entry.sessionFile,
             sessionId: entry.sessionId,
-            sessionKey: childSessionKey,
             storePath,
           },
           {

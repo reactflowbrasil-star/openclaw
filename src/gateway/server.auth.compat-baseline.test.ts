@@ -19,7 +19,7 @@ import {
   startGatewayServer,
   testState,
   installGatewayTestHooks,
-} from "./server.auth.test-helpers.js";
+} from "./server.auth.shared.js";
 
 installGatewayTestHooks({ scope: "suite" });
 

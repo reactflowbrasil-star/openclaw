@@ -1,12 +1,11 @@
 // Qa Lab plugin module implements suite runtime flow behavior.
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { formatMemoryDreamingDay } from "openclaw/plugin-sdk/memory-core-host-status";
 import { resolveSessionTranscriptsDirForAgent } from "openclaw/plugin-sdk/memory-host-core";
 import { buildAgentSessionKey } from "openclaw/plugin-sdk/routing";
-import { createPluginStateSyncKeyedStore } from "openclaw/plugin-sdk/runtime-doctor";
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/string-coerce-runtime";
 import {
   callQaBrowserRequest,
@@ -47,7 +46,6 @@ import {
   runAgentPrompt,
   runQaCli,
   startAgentRun,
-  waitForAgentHistoryReply,
   waitForAgentRun,
   writeWorkspaceSkill,
 } from "./suite-runtime-agent.js";
@@ -86,39 +84,6 @@ type QaSuiteScenarioFlowEnv = {
   webSessionIds: Set<string>;
   transport: QaSuiteRuntimeEnv["transport"] & QaScenarioRuntimeEnv["transport"];
 } & Omit<QaSuiteRuntimeEnv, "transport">;
-
-function activeMemoryToggleKey(sessionKey: string) {
-  return createHash("sha256").update(sessionKey, "utf8").digest("hex");
-}
-
-function setActiveMemorySessionDisabled(
-  env: QaSuiteScenarioFlowEnv,
-  sessionKey: string,
-  disabled: boolean,
-) {
-  const store = createPluginStateSyncKeyedStore<{
-    sessionKey: string;
-    disabled: true;
-    updatedAt: number;
-  }>("active-memory", {
-    namespace: "session-toggles",
-    maxEntries: 10_000,
-    env: {
-      ...process.env,
-      OPENCLAW_STATE_DIR: path.join(env.gateway.tempRoot, "state"),
-    },
-  });
-  const key = activeMemoryToggleKey(sessionKey);
-  if (disabled) {
-    store.register(key, {
-      sessionKey,
-      disabled: true,
-      updatedAt: Date.now(),
-    });
-    return;
-  }
-  store.delete(key);
-}
 
 type QaSuiteStep = {
   name: string;
@@ -186,7 +151,7 @@ function createQaSuiteScenarioDeps(params: QaSuiteScenarioDepsParams) {
     browserSnapshot: qaBrowserSnapshot,
     browserAct: qaBrowserAct,
     webOpenPage: async (webParams: Parameters<typeof qaWebOpenPage>[0]) => {
-      const opened = await qaWebOpenPage({ ...webParams, repoRoot: params.env.repoRoot });
+      const opened = await qaWebOpenPage(webParams);
       params.env.webSessionIds.add(opened.pageId);
       return opened;
     },
@@ -214,7 +179,6 @@ function createQaSuiteScenarioDeps(params: QaSuiteScenarioDepsParams) {
     resolveGeneratedImagePath,
     startAgentRun,
     waitForAgentRun,
-    waitForAgentHistoryReply,
     listCronJobs,
     findManagedDreamingCronJob,
     waitForCronRunCompletion,
@@ -240,8 +204,6 @@ function createQaSuiteScenarioDeps(params: QaSuiteScenarioDepsParams) {
     extractQaToolPayload,
     formatMemoryDreamingDay,
     resolveSessionTranscriptsDirForAgent,
-    activeMemoryToggleKey,
-    setActiveMemorySessionDisabled,
     buildAgentSessionKey,
     normalizeLowercaseStringOrEmpty,
     formatErrorMessage: params.formatErrorMessage,

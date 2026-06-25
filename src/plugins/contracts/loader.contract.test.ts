@@ -4,16 +4,11 @@ import { uniqueSortedStrings } from "../../plugin-sdk/test-helpers/string-utils.
 import { resolveManifestContractPluginIds } from "../plugin-registry.js";
 import { testing as providerTesting } from "../providers.js";
 import { resolveBundledContractSnapshotPluginIds } from "./inventory/bundled-capability-metadata.js";
-import { providerContractPluginIds } from "./registry.js";
+import { providerContractCompatPluginIds } from "./registry.js";
 
 function resolveBundledManifestProviderPluginIds() {
   return uniqueSortedStrings(resolveBundledContractSnapshotPluginIds("providerIds"));
 }
-
-const ACTIVATION_SCOPED_WEB_SEARCH_PLUGIN_IDS = ["codex", "qa-lab"] as const;
-const ACTIVATION_SCOPED_WEB_SEARCH_PLUGIN_ID_SET = new Set<string>(
-  ACTIVATION_SCOPED_WEB_SEARCH_PLUGIN_IDS,
-);
 
 function expectPluginAllowlistEquals(
   allow: string[] | undefined,
@@ -31,7 +26,7 @@ describe("plugin loader contract", () => {
   let bundledWebSearchPluginIds: string[] = [];
 
   beforeAll(() => {
-    providerPluginIds = uniqueSortedStrings(providerContractPluginIds);
+    providerPluginIds = uniqueSortedStrings(providerContractCompatPluginIds);
     manifestProviderPluginIds = resolveBundledManifestProviderPluginIds();
     vitestCompatConfig = providerTesting.withBundledProviderVitestCompat({
       config: undefined,
@@ -64,17 +59,6 @@ describe("plugin loader contract", () => {
   });
 
   it("keeps bundled web search loading scoped to the web search registry", () => {
-    const loaderScopedPluginIds = bundledWebSearchPluginIds.filter(
-      (pluginId) => !ACTIVATION_SCOPED_WEB_SEARCH_PLUGIN_ID_SET.has(pluginId),
-    );
-    const expectedPluginIds = uniqueSortedStrings([
-      ...loaderScopedPluginIds,
-      ...ACTIVATION_SCOPED_WEB_SEARCH_PLUGIN_IDS,
-    ]);
-
-    expect(webSearchPluginIds).toEqual(expectedPluginIds);
-    expect(
-      webSearchPluginIds.filter((pluginId) => !loaderScopedPluginIds.includes(pluginId)),
-    ).toEqual([...ACTIVATION_SCOPED_WEB_SEARCH_PLUGIN_IDS]);
+    expect(bundledWebSearchPluginIds).toEqual(webSearchPluginIds);
   });
 });

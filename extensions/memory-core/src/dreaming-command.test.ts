@@ -1,9 +1,12 @@
 // Memory Core tests cover dreaming command plugin behavior.
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
-import type { PluginCommandContext } from "openclaw/plugin-sdk/core";
+import type {
+  OpenClawPluginCommandDefinition,
+  PluginCommandContext,
+} from "openclaw/plugin-sdk/core";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { describe, expect, it, vi } from "vitest";
-import { handleDreamingCommand } from "./dreaming-command.js";
+import { registerDreamingCommand } from "./dreaming-command.js";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -19,6 +22,7 @@ function resolveStoredDreaming(config: OpenClawConfig): Record<string, unknown> 
 }
 
 function createHarness(initialConfig: OpenClawConfig = {}) {
+  const registered: { command?: OpenClawPluginCommandDefinition } = {};
   let runtimeConfig: OpenClawConfig = initialConfig;
 
   const runtime = {
@@ -51,10 +55,19 @@ function createHarness(initialConfig: OpenClawConfig = {}) {
 
   const api = {
     runtime,
+    registerCommand: vi.fn((definition: OpenClawPluginCommandDefinition) => {
+      registered.command = definition;
+    }),
   } as unknown as OpenClawPluginApi;
 
+  registerDreamingCommand(api);
+
+  if (!registered.command) {
+    throw new Error("memory-core did not register /dreaming");
+  }
+
   return {
-    api,
+    command: registered.command,
     runtime,
     getRuntimeConfig: () => runtimeConfig,
   };
@@ -77,18 +90,17 @@ function createCommandContext(
   };
 }
 
-async function runDreamingCommand(
-  harness: ReturnType<typeof createHarness>,
-  args?: string,
-  overrides?: Partial<Pick<PluginCommandContext, "gatewayClientScopes">>,
-) {
-  return await handleDreamingCommand(harness.api, createCommandContext(args, overrides));
-}
-
 describe("memory-core /dreaming command", () => {
+  it("registers with an enable/disable description", () => {
+    const { command } = createHarness();
+    expect(command.name).toBe("dreaming");
+    expect(command.acceptsArgs).toBe(true);
+    expect(command.description).toContain("Enable or disable");
+  });
+
   it("shows phase explanations when invoked without args", async () => {
-    const harness = createHarness();
-    const result = await runDreamingCommand(harness);
+    const { command } = createHarness();
+    const result = await command.handler(createCommandContext());
 
     expect(result.text).toContain("Usage: /dreaming status");
     expect(result.text).toContain("Dreaming status:");
@@ -99,7 +111,7 @@ describe("memory-core /dreaming command", () => {
   });
 
   it("persists global enablement under plugins.entries.memory-core.config.dreaming.enabled", async () => {
-    const harness = createHarness({
+    const { command, runtime, getRuntimeConfig } = createHarness({
       plugins: {
         entries: {
           "memory-core": {
@@ -118,51 +130,57 @@ describe("memory-core /dreaming command", () => {
       },
     });
 
-    const result = await runDreamingCommand(harness, "off");
+    const result = await command.handler(createCommandContext("off"));
 
-    expect(harness.runtime.config.mutateConfigFile).toHaveBeenCalledTimes(1);
-    const storedDreaming = resolveStoredDreaming(harness.getRuntimeConfig());
+    expect(runtime.config.mutateConfigFile).toHaveBeenCalledTimes(1);
+    const storedDreaming = resolveStoredDreaming(getRuntimeConfig());
     expect(storedDreaming.enabled).toBe(false);
     expect(storedDreaming.frequency).toBe("0 */6 * * *");
     expect(result.text).toContain("Dreaming disabled.");
   });
 
   it("blocks unscoped gateway callers from persisting dreaming config", async () => {
-    const harness = createHarness();
+    const { command, runtime } = createHarness();
 
-    const result = await runDreamingCommand(harness, "off", {
-      gatewayClientScopes: [],
-    });
+    const result = await command.handler(
+      createCommandContext("off", {
+        gatewayClientScopes: [],
+      }),
+    );
 
     expect(result.text).toContain("requires operator.admin");
-    expect(harness.runtime.config.mutateConfigFile).not.toHaveBeenCalled();
+    expect(runtime.config.mutateConfigFile).not.toHaveBeenCalled();
   });
 
   it("blocks write-scoped gateway callers from persisting dreaming config", async () => {
-    const harness = createHarness();
+    const { command, runtime } = createHarness();
 
-    const result = await runDreamingCommand(harness, "off", {
-      gatewayClientScopes: ["operator.write"],
-    });
+    const result = await command.handler(
+      createCommandContext("off", {
+        gatewayClientScopes: ["operator.write"],
+      }),
+    );
 
     expect(result.text).toContain("requires operator.admin");
-    expect(harness.runtime.config.mutateConfigFile).not.toHaveBeenCalled();
+    expect(runtime.config.mutateConfigFile).not.toHaveBeenCalled();
   });
 
   it("allows admin-scoped gateway callers to persist dreaming config", async () => {
-    const harness = createHarness();
+    const { command, runtime, getRuntimeConfig } = createHarness();
 
-    const result = await runDreamingCommand(harness, "on", {
-      gatewayClientScopes: ["operator.admin"],
-    });
+    const result = await command.handler(
+      createCommandContext("on", {
+        gatewayClientScopes: ["operator.admin"],
+      }),
+    );
 
-    expect(harness.runtime.config.mutateConfigFile).toHaveBeenCalledTimes(1);
-    expect(resolveStoredDreaming(harness.getRuntimeConfig()).enabled).toBe(true);
+    expect(runtime.config.mutateConfigFile).toHaveBeenCalledTimes(1);
+    expect(resolveStoredDreaming(getRuntimeConfig()).enabled).toBe(true);
     expect(result.text).toContain("Dreaming enabled.");
   });
 
   it("returns status without mutating config", async () => {
-    const harness = createHarness({
+    const { command, runtime } = createHarness({
       plugins: {
         entries: {
           "memory-core": {
@@ -181,20 +199,20 @@ describe("memory-core /dreaming command", () => {
       },
     });
 
-    const result = await runDreamingCommand(harness, "status");
+    const result = await command.handler(createCommandContext("status"));
 
     expect(result.text).toContain("Dreaming status:");
     expect(result.text).toContain("- enabled: off (America/Los_Angeles)");
     expect(result.text).toContain("- sweep cadence: 15 */8 * * *");
     expect(result.text).toContain("- promotion policy: score>=0.8, recalls>=3, uniqueQueries>=3");
-    expect(harness.runtime.config.mutateConfigFile).not.toHaveBeenCalled();
+    expect(runtime.config.mutateConfigFile).not.toHaveBeenCalled();
   });
 
   it("shows usage for invalid args and does not mutate config", async () => {
-    const harness = createHarness();
-    const result = await runDreamingCommand(harness, "unknown-mode");
+    const { command, runtime } = createHarness();
+    const result = await command.handler(createCommandContext("unknown-mode"));
 
     expect(result.text).toContain("Usage: /dreaming status");
-    expect(harness.runtime.config.mutateConfigFile).not.toHaveBeenCalled();
+    expect(runtime.config.mutateConfigFile).not.toHaveBeenCalled();
   });
 });

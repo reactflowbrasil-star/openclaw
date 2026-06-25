@@ -170,23 +170,11 @@ export async function startClickClackGatewayAccount(
       }
       const socket = client.websocket(workspaceId, afterCursor);
       await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        let removeAbortListener: (() => void) | undefined;
-        const finishSocketCycle = () => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          removeAbortListener?.();
-          removeAbortListener = undefined;
-          resolve();
-        };
         const abort = () => {
           socket.close();
-          finishSocketCycle();
+          resolve();
         };
         ctx.abortSignal.addEventListener("abort", abort, { once: true });
-        removeAbortListener = () => ctx.abortSignal.removeEventListener("abort", abort);
         socket.on("message", (data) => {
           void (async () => {
             const event = parseSocketEvent(data);
@@ -206,20 +194,11 @@ export async function startClickClackGatewayAccount(
             });
           })().catch(reject);
         });
-        socket.on("close", finishSocketCycle);
-        socket.on("error", (error) => {
-          if (settled || ctx.abortSignal.aborted) {
-            finishSocketCycle();
-            return;
-          }
-          ctx.log?.warn?.(
-            `[${account.accountId}] ClickClack websocket error; reconnecting: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-          finishSocketCycle();
-          socket.close();
+        socket.on("close", () => {
+          ctx.abortSignal.removeEventListener("abort", abort);
+          resolve();
         });
+        socket.on("error", reject);
       });
       if (!ctx.abortSignal.aborted) {
         await new Promise((resolve) => {

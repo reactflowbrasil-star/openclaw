@@ -1,11 +1,11 @@
 // Bonjour tests cover ciao plugin behavior.
 import { describe, expect, it } from "vitest";
 
-const { classifyCiaoProcessError } = await import("./ciao.js");
+const { classifyCiaoUnhandledRejection, ignoreCiaoUnhandledRejection } = await import("./ciao.js");
 
 describe("bonjour-ciao", () => {
   it("classifies ciao cancellation rejections separately from side effects", () => {
-    expect(classifyCiaoProcessError(new Error("CIAO PROBING CANCELLED"))).toEqual({
+    expect(classifyCiaoUnhandledRejection(new Error("CIAO PROBING CANCELLED"))).toEqual({
       kind: "cancellation",
       formatted: "CIAO PROBING CANCELLED",
     });
@@ -13,7 +13,7 @@ describe("bonjour-ciao", () => {
 
   it("classifies ciao interface assertions separately from side effects", () => {
     expect(
-      classifyCiaoProcessError(
+      classifyCiaoUnhandledRejection(
         new Error("Reached illegal state! IPV4 address change from defined to undefined!"),
       ),
     ).toEqual({
@@ -24,7 +24,7 @@ describe("bonjour-ciao", () => {
 
   it("classifies ciao interface assertions using changed wording", () => {
     expect(
-      classifyCiaoProcessError(
+      classifyCiaoUnhandledRejection(
         new Error("Reached illegal state! IPv4 address changed from undefined to defined!"),
       ),
     ).toEqual({
@@ -35,7 +35,7 @@ describe("bonjour-ciao", () => {
 
   it("classifies ciao netmask assertions separately from side effects", () => {
     expect(
-      classifyCiaoProcessError(
+      classifyCiaoUnhandledRejection(
         Object.assign(
           new Error(
             "IP address version must match. Netmask cannot have a version different from the address!",
@@ -52,7 +52,7 @@ describe("bonjour-ciao", () => {
 
   it("classifies ciao self-probe races separately from side effects", () => {
     expect(
-      classifyCiaoProcessError(
+      classifyCiaoUnhandledRejection(
         new Error(
           "Can't probe for a service which is announced already. Received announcing for service OpenClaw Gateway._openclaw._tcp.local.",
         ),
@@ -65,18 +65,18 @@ describe("bonjour-ciao", () => {
   });
 
   it("suppresses ciao announcement cancellation rejections", () => {
-    expect(classifyCiaoProcessError(new Error("Ciao announcement cancelled by shutdown"))).not.toBe(
-      null,
+    expect(ignoreCiaoUnhandledRejection(new Error("Ciao announcement cancelled by shutdown"))).toBe(
+      true,
     );
   });
 
   it("suppresses ciao probing cancellation rejections", () => {
-    expect(classifyCiaoProcessError(new Error("CIAO PROBING CANCELLED"))).not.toBe(null);
+    expect(ignoreCiaoUnhandledRejection(new Error("CIAO PROBING CANCELLED"))).toBe(true);
   });
 
   it("suppresses wrapped ciao cancellation rejections", () => {
     expect(
-      classifyCiaoProcessError({
+      classifyCiaoUnhandledRejection({
         reason: new Error("CIAO ANNOUNCEMENT CANCELLED"),
       }),
     ).toEqual({
@@ -87,7 +87,7 @@ describe("bonjour-ciao", () => {
 
   it("suppresses aggregate ciao assertion rejections", () => {
     expect(
-      classifyCiaoProcessError(
+      classifyCiaoUnhandledRejection(
         new AggregateError([
           Object.assign(
             new Error("Reached illegal state! IPV4 address change from defined to undefined!"),
@@ -103,7 +103,7 @@ describe("bonjour-ciao", () => {
   });
 
   it("suppresses lower-case string cancellation reasons too", () => {
-    expect(classifyCiaoProcessError("ciao announcement cancelled during cleanup")).not.toBe(null);
+    expect(ignoreCiaoUnhandledRejection("ciao announcement cancelled during cleanup")).toBe(true);
   });
 
   it("suppresses ciao interface assertion rejections as non-fatal", () => {
@@ -112,7 +112,7 @@ describe("bonjour-ciao", () => {
       { name: "AssertionError" },
     );
 
-    expect(classifyCiaoProcessError(error)).not.toBe(null);
+    expect(ignoreCiaoUnhandledRejection(error)).toBe(true);
   });
 
   it("suppresses ciao netmask assertion errors as non-fatal", () => {
@@ -123,7 +123,7 @@ describe("bonjour-ciao", () => {
       { name: "AssertionError" },
     );
 
-    expect(classifyCiaoProcessError(error)).not.toBe(null);
+    expect(ignoreCiaoUnhandledRejection(error)).toBe(true);
   });
 
   it("classifies networkInterfaces SystemError failures (restricted sandboxes)", () => {
@@ -131,7 +131,7 @@ describe("bonjour-ciao", () => {
       new Error("A system error occurred: uv_interface_addresses returned Unknown system error 1"),
       { name: "SystemError" },
     );
-    expect(classifyCiaoProcessError(err)).toEqual({
+    expect(classifyCiaoUnhandledRejection(err)).toEqual({
       kind: "interface-enumeration-failure",
       formatted:
         "SystemError: A system error occurred: uv_interface_addresses returned Unknown system error 1",
@@ -144,10 +144,10 @@ describe("bonjour-ciao", () => {
       { name: "SystemError" },
     );
     const wrapper = new Error("ciao NetworkManager init failed", { cause: inner });
-    expect(classifyCiaoProcessError(wrapper)).not.toBe(null);
+    expect(ignoreCiaoUnhandledRejection(wrapper)).toBe(true);
   });
 
   it("keeps unrelated rejections visible", () => {
-    expect(classifyCiaoProcessError(new Error("boom"))).toBe(null);
+    expect(ignoreCiaoUnhandledRejection(new Error("boom"))).toBe(false);
   });
 });

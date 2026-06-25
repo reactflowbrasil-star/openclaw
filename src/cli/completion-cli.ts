@@ -293,7 +293,12 @@ function generateZshArgs(cmd: Command): string {
       const flags = opt.flags.split(/[ ,|]+/);
       const name = flags.find((f) => f.startsWith("--")) || flags[0];
       const short = flags.find((f) => f.startsWith("-") && !f.startsWith("--"));
-      const desc = escapeZshDoubleQuotedDescription(opt.description);
+      const desc = opt.description
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/'/g, "'\\''")
+        .replace(/\[/g, "\\[")
+        .replace(/\]/g, "\\]");
       if (short) {
         return `"(${name} ${short})"{${name},${short}}"[${desc}]"`;
       }
@@ -315,16 +320,6 @@ function generateZshSubcmdList(cmd: Command): string {
     })
     .join(" ");
   return `"1: :_values 'command' ${list}"`;
-}
-
-function escapeZshDoubleQuotedDescription(description: string): string {
-  return description
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\$/g, "\\$")
-    .replaceAll("`", "\\`")
-    .replace(/\[/g, "\\[")
-    .replace(/\]/g, "\\]");
 }
 
 function generateZshSubcommands(program: Command, prefix: string): string {

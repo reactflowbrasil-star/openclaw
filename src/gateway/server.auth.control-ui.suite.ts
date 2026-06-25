@@ -31,7 +31,7 @@ import {
   waitForWsClose,
   withGatewayServer,
   writeTrustedProxyControlUiConfig,
-} from "./server.auth.test-helpers.js";
+} from "./server.auth.shared.js";
 
 const operatorIdentityPathByPrefix = new Map<string, string>();
 

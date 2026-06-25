@@ -38,7 +38,6 @@ import type {
   TuiModelChoice,
   TuiSessionList,
   TuiSessionMutationResult,
-  TuiChatSendResult,
 } from "./tui-backend.js";
 
 export type GatewayConnectionOptions = {
@@ -99,10 +98,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 export type GatewaySessionList = TuiSessionList;
@@ -199,9 +194,9 @@ export class GatewayChatClient implements TuiBackend {
     await this.readyPromise;
   }
 
-  async sendChat(opts: ChatSendOptions): Promise<TuiChatSendResult> {
+  async sendChat(opts: ChatSendOptions): Promise<{ runId: string }> {
     const runId = opts.runId ?? randomUUID();
-    const response = await this.client.request<{ runId?: unknown; status?: unknown }>("chat.send", {
+    await this.client.request("chat.send", {
       sessionKey: opts.sessionKey,
       ...(opts.agentId ? { agentId: opts.agentId } : {}),
       ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
@@ -211,9 +206,7 @@ export class GatewayChatClient implements TuiBackend {
       timeoutMs: opts.timeoutMs,
       idempotencyKey: runId,
     });
-    const acceptedRunId = nonEmptyString(response?.runId) ?? runId;
-    const status = nonEmptyString(response?.status);
-    return status ? { runId: acceptedRunId, status } : { runId: acceptedRunId };
+    return { runId };
   }
 
   async abortChat(opts: { sessionKey: string; agentId?: string; runId: string }) {

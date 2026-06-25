@@ -2,7 +2,6 @@
 export type { LegacyStateDetection } from "../infra/state-migrations.js";
 export {
   autoMigrateLegacyStateDir,
-  autoMigrateLegacyPluginDoctorState,
   autoMigrateLegacyTaskStateSidecars,
   autoMigrateLegacyState,
   detectLegacyStateMigrations,

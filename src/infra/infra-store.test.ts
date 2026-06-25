@@ -110,7 +110,7 @@ describe("infra store", () => {
       });
     });
 
-    it("ignores retired JSON trigger files at runtime", async () => {
+    it("sanitizes malformed persisted config values", async () => {
       await withTempDir("openclaw-voicewake-", async (baseDir) => {
         await fs.mkdir(path.join(baseDir, "settings"), { recursive: true });
         await fs.writeFile(
@@ -123,7 +123,7 @@ describe("infra store", () => {
         );
 
         const loaded = await loadVoiceWakeConfig(baseDir);
-        expect(loaded.triggers).toEqual(defaultVoiceWakeTriggers());
+        expect(loaded.triggers).toEqual(["wake"]);
         expect(loaded.updatedAtMs).toBe(0);
       });
     });

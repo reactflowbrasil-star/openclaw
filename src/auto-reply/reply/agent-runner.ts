@@ -16,6 +16,7 @@ import {
   queueEmbeddedAgentMessageWithOutcomeAsync,
 } from "../../agents/embedded-agent-runner/runs.js";
 import { resolveFastModeState } from "../../agents/fast-mode.js";
+import { resolveAgentIdentity } from "../../agents/identity.js";
 import { resolveModelAuthMode } from "../../agents/model-auth.js";
 import { isCliProvider } from "../../agents/model-selection.js";
 import { deriveContextPromptTokens, hasNonzeroUsage, normalizeUsage } from "../../agents/usage.js";
@@ -39,6 +40,7 @@ import {
 } from "../../infra/diagnostic-trace-context.js";
 import { measureDiagnosticsTimelineSpan } from "../../infra/diagnostics-timeline.js";
 import { enqueueSystemEvent } from "../../infra/system-events.js";
+import type { PluginHookReplyUsageState } from "../../plugins/hook-types.js";
 import { CommandLaneClearedError, GatewayDrainingError } from "../../process/command-queue.js";
 import { shouldPreserveUserFacingSessionStateForInputProvenance } from "../../sessions/input-provenance.js";
 import { resolveSendPolicy } from "../../sessions/send-policy.js";
@@ -63,9 +65,12 @@ import {
   setReplyPayloadMetadata,
 } from "../reply-payload.js";
 import type { OriginatingChannelType, TemplateContext } from "../templating.js";
-import type { VerboseLevel } from "../thinking.js";
+import { resolveResponseUsageMode, type VerboseLevel } from "../thinking.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
 import type { GetReplyOptions, ReplyPayload } from "../types.js";
+import { buildUsageContract } from "../usage-bar/contract.js";
+import { loadUsageBarTemplate } from "../usage-bar/template.js";
+import { renderUsageBar } from "../usage-bar/translator.js";
 import {
   buildKnownAgentRunFailureReplyPayload,
   runAgentTurnWithFallback,
@@ -84,7 +89,7 @@ import {
   hasUnbackedReminderCommitment,
 } from "./agent-runner-reminder-guard.js";
 import { resetReplyRunSession } from "./agent-runner-session-reset.js";
-import { appendUsageLine, resolveResponseUsageLine } from "./agent-runner-usage-line.js";
+import { appendUsageLine, formatResponseUsageLine } from "./agent-runner-usage-line.js";
 import { resolveQueuedReplyExecutionConfig } from "./agent-runner-utils.js";
 import { createAudioAsVoiceBuffer, createBlockReplyPipeline } from "./block-reply-pipeline.js";
 import { resolveEffectiveBlockStreamingConfig } from "./block-streaming.js";
@@ -121,7 +126,7 @@ import {
 } from "./reply-run-registry.js";
 import { createReplyToModeFilterForChannel, resolveReplyToMode } from "./reply-threading.js";
 import { admitReplyTurn, resolveReplyTurnKind } from "./reply-turn-admission.js";
-import { buildReplyUsageState, recordReplyUsageState } from "./reply-usage-state.js";
+import { recordReplyUsageState } from "./reply-usage-state.js";
 import { resolveRoutedDeliveryThreadId } from "./routed-delivery-thread.js";
 import { incrementRunCompactionCount, persistRunSessionUsage } from "./session-run-accounting.js";
 import { resolveSourceReplyVisibilityPolicy } from "./source-reply-delivery-mode.js";
@@ -129,28 +134,6 @@ import { createTypingSignaler } from "./typing-mode.js";
 import type { TypingController } from "./typing.js";
 
 const BLOCK_REPLY_SEND_TIMEOUT_MS = 15_000;
-const RESTART_LIFECYCLE_REPLY_TEXT =
-  "⚠️ Gateway is restarting. Please wait a few seconds and try again.";
-
-function scheduleFollowupDrainAfterReplyOperationClear(params: {
-  operation: ReplyOperation;
-  queueKey: string;
-  runFollowup: (run: FollowupRun) => Promise<void>;
-}): void {
-  runAfterReplyOperationClear(params.operation, (admissionSessionId) => {
-    const completedSessionId = params.operation.sessionId;
-    const runFollowupAfterClear =
-      admissionSessionId === completedSessionId
-        ? params.runFollowup
-        : (queued: FollowupRun) =>
-            params.runFollowup(
-              queued.run.sessionId === completedSessionId
-                ? { ...queued, admissionSessionId }
-                : queued,
-            );
-    scheduleFollowupDrain(params.queueKey, runFollowupAfterClear);
-  });
-}
 
 function markBeforeAgentRunBlockedPayloads(payloads: ReplyPayload[]): ReplyPayload[] {
   return payloads.map((payload) =>
@@ -1243,15 +1226,11 @@ export async function runReplyAgent(params: {
     isHeartbeat,
   });
 
-  const baseShouldEmitToolResult = createShouldEmitToolResult({
+  const shouldEmitToolResult = createShouldEmitToolResult({
     sessionKey,
     storePath,
     resolvedVerboseLevel,
   });
-  const channelProgressCanConsumeToolResults =
-    Boolean(opts?.forceToolResultProgress) && Boolean(opts?.onToolResult);
-  const shouldEmitToolResult = () =>
-    channelProgressCanConsumeToolResults || baseShouldEmitToolResult();
   const shouldEmitToolOutput = createShouldEmitToolOutput({
     sessionKey,
     storePath,
@@ -1338,19 +1317,12 @@ export async function runReplyAgent(params: {
       typing.cleanup();
       return undefined;
     }
-    // The queue must stay dormant while the active owner can still collect
-    // messages. Registering after enqueue closes the owner-clear race.
-    const activeReplyOperation = replyRunRegistry.get(queueKey);
-    if (activeReplyOperation) {
-      scheduleFollowupDrainAfterReplyOperationClear({
-        operation: activeReplyOperation,
-        queueKey,
-        runFollowup: queuedRunFollowupTurn,
-      });
-    } else {
+    // Re-check liveness after enqueue so a stale active snapshot cannot leave
+    // the followup queue idle if the original run already finished.
+    const queuedBehindActiveRun = isRunActive?.() === true;
+    if (!queuedBehindActiveRun) {
       scheduleFollowupDrain(queueKey, queuedRunFollowupTurn);
     }
-    const queuedBehindActiveRun = isRunActive?.() === true;
     await touchActiveSessionEntry();
     if (queuedBehindActiveRun) {
       await typingSignals.signalToolStart();
@@ -1492,6 +1464,19 @@ export async function runReplyAgent(params: {
     shouldDrainQueuedFollowupsAfterClear = true;
     return value;
   };
+  const drainQueuedFollowupsAfterClear = (admissionSessionId: string) => {
+    const completedSessionId = replyOperation.sessionId;
+    const runFollowupAfterClear =
+      admissionSessionId === completedSessionId
+        ? runFollowupTurn
+        : (queued: FollowupRun) =>
+            runFollowupTurn(
+              queued.run.sessionId === completedSessionId
+                ? { ...queued, admissionSessionId }
+                : queued,
+            );
+    scheduleFollowupDrain(queueKey, runFollowupAfterClear);
+  };
   const restartRecoveryDeliveryRunId = crypto.randomUUID();
   let trackedRestartRecoveryDeliveryContext = false;
   const persistRestartRecoveryDeliveryContext = async (): Promise<void> => {
@@ -1562,18 +1547,6 @@ export async function runReplyAgent(params: {
         activeSessionStore[sessionKey] = persisted;
       }
     }
-  };
-  const isRestartRecoveryArmed = (): boolean => {
-    if (!trackedRestartRecoveryDeliveryContext || !sessionKey || !storePath) {
-      return false;
-    }
-    const persisted = loadSessionEntry({
-      sessionKey,
-      storePath,
-      clone: false,
-      hydrateSkillPromptRefs: false,
-    });
-    return persisted?.abortedLastRun === true || activeSessionEntry?.abortedLastRun === true;
   };
   const prePreflightCompactionCount = activeSessionEntry?.compactionCount ?? 0;
   let preflightCompactionApplied;
@@ -1678,6 +1651,7 @@ export async function runReplyAgent(params: {
       toolProgressDetail,
     });
 
+    let responseUsageLine: string | undefined;
     type SessionResetOptions = {
       failureLabel: string;
       buildLogMessage: (nextSessionId: string) => string;
@@ -1748,7 +1722,6 @@ export async function runReplyAgent(params: {
         resolvedVerboseLevel,
         toolProgressDetail,
         replyMediaContext,
-        isRestartRecoveryArmed,
       }),
     );
 
@@ -1823,52 +1796,80 @@ export async function runReplyAgent(params: {
     const providerUsed =
       runResult.meta?.agentMeta?.provider ?? fallbackProvider ?? followupRun.run.provider;
 
-    const winnerProvider = fallbackExhausted
-      ? undefined
-      : (runResult.meta?.executionTrace?.winnerProvider ?? providerUsed);
-    const winnerModel = fallbackExhausted
-      ? undefined
-      : (runResult.meta?.executionTrace?.winnerModel ?? modelUsed);
-    const ctxTokens = runResult.meta?.agentMeta?.contextTokens;
-    const compactions = runResult.meta?.agentMeta?.compactionCount;
-    const lastCallUsage = runResult.meta?.agentMeta?.lastCallUsage;
-    const replyUsageState = buildReplyUsageState({
-      config: cfg,
-      provider: providerUsed,
-      model: modelUsed,
-      fallbackExhausted,
-      winnerProvider,
-      winnerModel,
-      reasoningEffort:
-        typeof followupRun.run.thinkLevel === "string" ? followupRun.run.thinkLevel : undefined,
-      fastMode: resolveFastModeState({
-        cfg,
-        provider: providerUsed ?? "",
-        model: modelUsed ?? "",
+    let replyUsageState: PluginHookReplyUsageState | undefined;
+    {
+      const winnerProvider = fallbackExhausted
+        ? undefined
+        : (runResult.meta?.executionTrace?.winnerProvider ?? providerUsed);
+      const winnerModel = fallbackExhausted
+        ? undefined
+        : (runResult.meta?.executionTrace?.winnerModel ?? modelUsed);
+      const ctxTokens = runResult.meta?.agentMeta?.contextTokens;
+      const compactions = runResult.meta?.agentMeta?.compactionCount;
+      const lastCallUsage = runResult.meta?.agentMeta?.lastCallUsage;
+      replyUsageState = {
+        provider: providerUsed,
+        model: modelUsed,
+        resolvedRef: winnerProvider && winnerModel ? `${winnerProvider}/${winnerModel}` : undefined,
+        reasoningEffort:
+          typeof followupRun.run.thinkLevel === "string" ? followupRun.run.thinkLevel : undefined,
+        fastMode: resolveFastModeState({
+          cfg,
+          provider: providerUsed ?? "",
+          model: modelUsed ?? "",
+          agentId: followupRun.run.agentId,
+          sessionEntry: activeSessionEntry,
+        }).enabled,
+        fallbackUsed: runResult.meta?.executionTrace?.fallbackUsed === true,
         agentId: followupRun.run.agentId,
-        sessionEntry: activeSessionEntry,
-      }).enabled,
-      fallbackUsed: runResult.meta?.executionTrace?.fallbackUsed === true,
-      agentId: followupRun.run.agentId,
-      sessionId: followupRun.run.sessionId,
-      chatType: typeof sessionCtx.ChatType === "string" ? sessionCtx.ChatType : undefined,
-      authMode: runResult.meta?.requestShaping?.authMode ?? undefined,
-      overrideSource: activeSessionEntry?.modelOverrideSource ?? undefined,
-      requestedProvider: followupRun.run.provider,
-      requestedModel: followupRun.run.model,
-      durationMs: Date.now() - runStartedAt,
-      compactionCount: typeof compactions === "number" ? compactions : undefined,
-      contextTokenBudget:
-        typeof ctxTokens === "number" && Number.isFinite(ctxTokens) ? ctxTokens : undefined,
-      contextUsedTokens:
-        typeof promptTokens === "number" && Number.isFinite(promptTokens)
-          ? promptTokens
+        sessionId: followupRun.run.sessionId,
+        chatType: typeof sessionCtx.ChatType === "string" ? sessionCtx.ChatType : undefined,
+        authMode: runResult.meta?.requestShaping?.authMode ?? undefined,
+        overrideSource: activeSessionEntry?.modelOverrideSource ?? undefined,
+        requested:
+          followupRun.run.provider && followupRun.run.model
+            ? `${followupRun.run.provider}/${followupRun.run.model}`
+            : undefined,
+        turnUsd: hasBillableUsageBuckets
+          ? estimateUsageCost({
+              usage,
+              cost: resolveModelCostConfig({
+                provider: providerUsed,
+                model: modelUsed,
+                config: cfg,
+              }),
+            })
           : undefined,
-      promptTokens,
-      usage,
-      lastCallUsage,
-    });
-    recordReplyUsageState(runId, replyUsageState);
+        durationMs: Date.now() - runStartedAt,
+        identity: resolveAgentIdentity(cfg, followupRun.run.agentId),
+        compactionCount: typeof compactions === "number" ? compactions : undefined,
+        contextTokenBudget:
+          typeof ctxTokens === "number" && Number.isFinite(ctxTokens) ? ctxTokens : undefined,
+        contextUsedTokens:
+          typeof promptTokens === "number" && Number.isFinite(promptTokens)
+            ? promptTokens
+            : undefined,
+        usage: usage
+          ? {
+              input: usage.input,
+              output: usage.output,
+              cacheRead: usage.cacheRead,
+              cacheWrite: usage.cacheWrite,
+              total: usage.total,
+            }
+          : undefined,
+        lastUsage: lastCallUsage
+          ? {
+              input: lastCallUsage.input,
+              output: lastCallUsage.output,
+              cacheRead: lastCallUsage.cacheRead,
+              cacheWrite: lastCallUsage.cacheWrite,
+              total: lastCallUsage.total,
+            }
+          : undefined,
+      };
+      recordReplyUsageState(runId, replyUsageState);
+    }
     const verboseEnabled = resolvedVerboseLevel !== "off";
     const preserveUserFacingSessionState = shouldPreserveUserFacingSessionStateForInputProvenance(
       followupRun.run.inputProvenance,
@@ -2236,19 +2237,39 @@ export async function runReplyAgent(params: {
       });
     }
 
-    const responseUsageSessionRaw =
+    const responseUsageRaw =
       activeSessionEntry?.responseUsage ??
       (sessionKey ? activeSessionStore?.[sessionKey]?.responseUsage : undefined);
-    const responseUsageLine = resolveResponseUsageLine({
-      config: cfg,
-      sessionRaw: responseUsageSessionRaw,
-      channel: replyToChannel,
-      usage,
-      provider: providerUsed,
-      model: modelUsed,
-      preserveUserFacingSessionState,
-      replyUsageState,
-    });
+    const responseUsageMode = resolveResponseUsageMode(responseUsageRaw);
+    if (responseUsageMode !== "off" && hasNonzeroUsage(usage) && !preserveUserFacingSessionState) {
+      const costConfig = resolveModelCostConfig({
+        provider: providerUsed,
+        model: modelUsed,
+        config: cfg,
+        allowPluginNormalization: false,
+      });
+      const showCost = responseUsageMode === "full" && costConfig !== undefined;
+      let formatted = formatResponseUsageLine({
+        usage,
+        showCost,
+        costConfig,
+      });
+      const usageTemplate =
+        responseUsageMode === "full" && replyUsageState
+          ? loadUsageBarTemplate(cfg.messages?.usageTemplate)
+          : undefined;
+      const renderedUsageLine = usageTemplate
+        ? renderUsageBar(usageTemplate, buildUsageContract(replyUsageState, replyToChannel))
+        : undefined;
+      if (renderedUsageLine) {
+        formatted = renderedUsageLine;
+      } else if (formatted && responseUsageMode === "full" && sessionKey) {
+        formatted = `${formatted} · session \`${sessionKey}\``;
+      }
+      if (formatted) {
+        responseUsageLine = formatted;
+      }
+    }
 
     if (verboseEnabled) {
       activeSessionEntry = refreshSessionEntryFromStore({
@@ -2549,36 +2570,24 @@ export async function runReplyAgent(params: {
 
     return result;
   } catch (error) {
-    // Drain/restart aborts stay silent and defer to post-restart main-session
-    // recovery, which resumes the interrupted turn (or emits its own genuine
-    // non-resumable notice). Surfacing a generic "try again" here is a false
-    // terminal: it looks like the owed work was abandoned and invites a
-    // duplicate manual retry. `aborted_for_restart` is an "aborted" result, so
-    // it falls through to the shared abort branch below.
-    if (
-      replyOperation.result?.kind === "aborted" &&
-      replyOperation.result.code === "aborted_by_user"
-    ) {
-      return returnWithQueuedFollowupDrain({ text: SILENT_REPLY_TOKEN });
-    }
     if (
       replyOperation.result?.kind === "aborted" &&
       replyOperation.result.code === "aborted_for_restart"
     ) {
-      if (isRestartRecoveryArmed()) {
-        return returnWithQueuedFollowupDrain({ text: SILENT_REPLY_TOKEN });
-      }
       return returnWithQueuedFollowupDrain(
         markReplyPayloadForSourceSuppressionDelivery({
-          text: RESTART_LIFECYCLE_REPLY_TEXT,
+          text: "⚠️ Gateway is restarting. Please wait a few seconds and try again.",
         }),
       );
+    }
+    if (replyOperation.result?.kind === "aborted") {
+      return returnWithQueuedFollowupDrain({ text: SILENT_REPLY_TOKEN });
     }
     if (error instanceof GatewayDrainingError) {
       replyOperation.fail("gateway_draining", error);
       return returnWithQueuedFollowupDrain(
         markReplyPayloadForSourceSuppressionDelivery({
-          text: RESTART_LIFECYCLE_REPLY_TEXT,
+          text: "⚠️ Gateway is restarting. Please wait a few seconds and try again.",
         }),
       );
     }
@@ -2586,7 +2595,7 @@ export async function runReplyAgent(params: {
       replyOperation.fail("command_lane_cleared", error);
       return returnWithQueuedFollowupDrain(
         markReplyPayloadForSourceSuppressionDelivery({
-          text: RESTART_LIFECYCLE_REPLY_TEXT,
+          text: "⚠️ Gateway is restarting. Please wait a few seconds and try again.",
         }),
       );
     }
@@ -2616,13 +2625,10 @@ export async function runReplyAgent(params: {
       );
     }
     if (shouldDrainQueuedFollowupsAfterClear) {
-      scheduleFollowupDrainAfterReplyOperationClear({
-        operation: replyOperation,
-        queueKey,
-        runFollowup: runFollowupTurn,
-      });
-      if (!providedReplyOperation) {
-        replyOperation.complete();
+      if (providedReplyOperation) {
+        runAfterReplyOperationClear(replyOperation, drainQueuedFollowupsAfterClear);
+      } else {
+        replyOperation.completeThen(() => drainQueuedFollowupsAfterClear(replyOperation.sessionId));
       }
     } else if (!providedReplyOperation) {
       replyOperation.complete();

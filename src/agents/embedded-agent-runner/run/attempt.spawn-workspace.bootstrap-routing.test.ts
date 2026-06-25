@@ -1,6 +1,10 @@
 // Coverage for bootstrap routing across canonical and effective workspaces.
 import { describe, expect, it, vi } from "vitest";
-import { resolveAttemptWorkspaceBootstrapRouting } from "./attempt-bootstrap-routing.js";
+import {
+  hasBootstrapFileContent,
+  resolveBootstrapContextTargets,
+  resolveAttemptWorkspaceBootstrapRouting,
+} from "./attempt-bootstrap-routing.js";
 
 describe("runEmbeddedAttempt bootstrap routing", () => {
   it("resolves bootstrap pending from the canonical workspace instead of a copied sandbox", async () => {
@@ -96,27 +100,34 @@ describe("runEmbeddedAttempt bootstrap routing", () => {
     expect(routing.includeBootstrapInRuntimeContext).toBe(false);
   });
 
-  it("does not treat empty hook-provided BOOTSTRAP.md as pending bootstrap context", async () => {
-    const routing = await resolveAttemptWorkspaceBootstrapRouting({
-      isWorkspaceBootstrapPending: vi.fn(async () => false),
-      bootstrapFiles: [
+  it("does not treat empty hook-provided BOOTSTRAP.md as pending bootstrap context", () => {
+    expect(
+      hasBootstrapFileContent([
         {
           name: "BOOTSTRAP.md",
           path: "/tmp/openclaw-workspace/BOOTSTRAP.md",
           content: "   ",
           missing: false,
         },
-      ],
-      trigger: "user",
-      isPrimaryRun: true,
-      isCanonicalWorkspace: true,
-      effectiveWorkspace: "/tmp/openclaw-workspace",
-      resolvedWorkspace: "/tmp/openclaw-workspace",
-      hasBootstrapFileAccess: true,
-    });
+      ]),
+    ).toBe(false);
+  });
 
-    expect(routing.bootstrapMode).toBe("none");
-    expect(routing.includeBootstrapInSystemContext).toBe(false);
-    expect(routing.includeBootstrapInRuntimeContext).toBe(false);
+  it("keeps BOOTSTRAP.md in Project Context for full bootstrap turns", () => {
+    expect(resolveBootstrapContextTargets({ bootstrapMode: "full" })).toEqual({
+      includeBootstrapInSystemContext: true,
+      includeBootstrapInRuntimeContext: false,
+    });
+  });
+
+  it("excludes BOOTSTRAP.md from every context outside full bootstrap turns", () => {
+    expect(resolveBootstrapContextTargets({ bootstrapMode: "limited" })).toEqual({
+      includeBootstrapInSystemContext: false,
+      includeBootstrapInRuntimeContext: false,
+    });
+    expect(resolveBootstrapContextTargets({ bootstrapMode: "none" })).toEqual({
+      includeBootstrapInSystemContext: false,
+      includeBootstrapInRuntimeContext: false,
+    });
   });
 });

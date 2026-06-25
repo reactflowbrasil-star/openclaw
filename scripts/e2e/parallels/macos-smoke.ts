@@ -10,10 +10,8 @@ import {
   currentRunningSnapshotInfo,
   extractLastOpenClawVersionFromLog,
   makeTempDir,
-  isLikelyMacosDesktopHome,
   packageBuildCommitFromTgz,
   packageVersionFromTgz,
-  parseMacosDsclUserHomeLine,
   packOpenClaw,
   parseMode,
   parseProvider,
@@ -692,11 +690,10 @@ exec node "$entry" ${argv}`,
       },
     ).stdout.replaceAll("\r", "");
     for (const line of users.split("\n")) {
-      const parsed = parseMacosDsclUserHomeLine(line);
-      const user = parsed?.user;
+      const [user, home] = line.trim().split(/\s+/);
       if (
         user &&
-        isLikelyMacosDesktopHome(parsed?.home) &&
+        home?.startsWith("/Users/") &&
         !user.startsWith("_") &&
         user !== "Shared" &&
         user !== ".localized"
@@ -809,9 +806,7 @@ rm -f /tmp/openclaw-parallels-macos-gateway.log`);
   private installLatestRelease(): void {
     this.guestSh(
       `export OPENCLAW_NO_ONBOARD=1
-curl -fsSL --connect-timeout 10 --max-time 120 --retry 2 --retry-delay 2 ${shellQuote(
-        this.options.installUrl,
-      )} -o /tmp/openclaw-install.sh
+curl -fsSL ${shellQuote(this.options.installUrl)} -o /tmp/openclaw-install.sh
 bash /tmp/openclaw-install.sh --version ${shellQuote(this.installVersion)}
 ${guestOpenClaw} --version`,
     );
@@ -839,9 +834,7 @@ ${guestOpenClaw} --version`);
     }
     const tgzUrl = this.server.urlFor(this.artifact.path);
     this.guestSh(`printf 'install-source: host-tgz %s\\n' ${shellQuote(tgzUrl)}
-curl -fsSL --connect-timeout 10 --max-time 120 --retry 2 --retry-delay 2 ${shellQuote(
-      tgzUrl,
-    )} -o /tmp/${tempName}
+curl -fsSL ${shellQuote(tgzUrl)} -o /tmp/${tempName}
 ${guestNpm} install -g /tmp/${tempName}
 ${guestOpenClaw} --version`);
   }

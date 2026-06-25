@@ -6,7 +6,7 @@ import {
   normalizeOptionalString,
 } from "@openclaw/normalization-core/string-coerce";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
-import { formatFastModeCurrentStatus, resolveFastModeState } from "../../agents/fast-mode.js";
+import { resolveFastModeState } from "../../agents/fast-mode.js";
 import {
   setChannelConversationBindingIdleTimeoutBySessionKey,
   setChannelConversationBindingMaxAgeBySessionKey,
@@ -21,8 +21,8 @@ import { getSessionBindingService } from "../../infra/outbound/session-binding-s
 import type { SessionBindingRecord } from "../../infra/outbound/session-binding-service.js";
 import {
   buildRestartSuccessContinuation,
-  clearRestartSentinel,
   formatDoctorNonInteractiveHint,
+  removeRestartSentinelFile,
   type RestartSentinelPayload,
   writeRestartSentinel,
 } from "../../infra/restart-sentinel.js";
@@ -39,7 +39,7 @@ import {
   isSessionDefaultDirectiveValue,
   normalizeFastMode,
   normalizeUsageDisplay,
-  resolveEffectiveResponseUsage,
+  resolveResponseUsageMode,
 } from "../thinking.js";
 import { resolveCommandSurfaceChannel } from "./channel-context.js";
 import { rejectNonOwnerCommand, rejectUnauthorizedCommand } from "./command-gates.js";
@@ -352,40 +352,24 @@ export const handleUsageCommand: CommandHandler = async (params, allowTextComman
     };
   }
 
-  const isReset = rawArgs ? isSessionDefaultDirectiveValue(rawArgs) : false;
-
-  if (rawArgs && !requested && !isReset) {
+  if (rawArgs && !requested) {
     return {
       shouldContinue: false,
-      reply: { text: "⚙️ Usage: /usage off|tokens|full|reset|cost" },
+      reply: { text: "⚙️ Usage: /usage off|tokens|full|cost" },
     };
   }
 
   const targetSessionEntry = params.sessionStore?.[params.sessionKey] ?? params.sessionEntry;
-
-  if (isReset) {
-    if (targetSessionEntry && params.sessionStore && params.sessionKey) {
-      delete targetSessionEntry.responseUsage;
-      params.sessionStore[params.sessionKey] = targetSessionEntry;
-      await persistSessionEntry({ ...params, sessionEntry: targetSessionEntry });
-    }
-    return {
-      shouldContinue: false,
-      reply: { text: "⚙️ Usage footer: reset to default." },
-    };
-  }
-
-  const replyChannel = params.command.channel;
   const currentRaw = targetSessionEntry?.responseUsage;
-  const current = resolveEffectiveResponseUsage(
-    currentRaw,
-    params.cfg.messages?.responseUsage,
-    replyChannel,
-  );
+  const current = resolveResponseUsageMode(currentRaw);
   const next = requested ?? (current === "off" ? "tokens" : current === "tokens" ? "full" : "off");
 
   if (targetSessionEntry && params.sessionStore && params.sessionKey) {
-    targetSessionEntry.responseUsage = next;
+    if (next === "off") {
+      delete targetSessionEntry.responseUsage;
+    } else {
+      targetSessionEntry.responseUsage = next;
+    }
     params.sessionStore[params.sessionKey] = targetSessionEntry;
     await persistSessionEntry({ ...params, sessionEntry: targetSessionEntry });
   }
@@ -427,16 +411,17 @@ export const handleFastCommand: CommandHandler = async (params, allowTextCommand
       agentId: sessionAgentId,
       sessionEntry: targetSessionEntry,
     });
+    const suffix =
+      state.source === "agent"
+        ? " (agent)"
+        : state.source === "config"
+          ? " (config)"
+          : state.source === "default"
+            ? " (default)"
+            : "";
     return {
       shouldContinue: false,
-      reply: {
-        text: formatFastModeCurrentStatus({
-          mode: state.mode,
-          source: state.source,
-          fastAutoOnSeconds: state.fastAutoOnSeconds,
-          label: "⚙️ Current fast mode",
-        }),
-      },
+      reply: { text: `⚙️ Current fast mode: ${state.enabled ? "on" : "off"}${suffix}.` },
     };
   }
 
@@ -456,7 +441,7 @@ export const handleFastCommand: CommandHandler = async (params, allowTextCommand
     }
     return {
       shouldContinue: false,
-      reply: { text: "⚙️ Usage: /fast status|auto|on|off|default" },
+      reply: { text: "⚙️ Usage: /fast status|on|off|default" },
     };
   }
 
@@ -467,12 +452,7 @@ export const handleFastCommand: CommandHandler = async (params, allowTextCommand
 
   return {
     shouldContinue: false,
-    reply: {
-      text:
-        nextMode === "auto"
-          ? "⚙️ Fast mode set to auto."
-          : `⚙️ Fast mode ${nextMode ? "enabled" : "disabled"}.`,
-    },
+    reply: { text: `⚙️ Fast mode ${nextMode ? "enabled" : "disabled"}.` },
   };
 };
 
@@ -723,7 +703,7 @@ export const handleRestartCommand: CommandHandler = async (params, allowTextComm
   const hasSigusr1Listener = process.listenerCount("SIGUSR1") > 0;
   const sentinelPayload = buildRestartCommandSentinel(params);
   if (hasSigusr1Listener) {
-    let sentinelWritten = false;
+    let sentinelPath: string | null = null;
     scheduleGatewaySigusr1Restart({
       reason: "/restart",
       // Sibling session-routing guard: /restart writes a session-scoped sentinel
@@ -733,13 +713,10 @@ export const handleRestartCommand: CommandHandler = async (params, allowTextComm
       emitHooks: sentinelPayload
         ? {
             beforeEmit: async () => {
-              await writeRestartSentinel(sentinelPayload);
-              sentinelWritten = true;
+              sentinelPath = await writeRestartSentinel(sentinelPayload);
             },
             afterEmitRejected: async () => {
-              if (sentinelWritten) {
-                await clearRestartSentinel();
-              }
+              await removeRestartSentinelFile(sentinelPath);
             },
           }
         : undefined,
@@ -751,11 +728,10 @@ export const handleRestartCommand: CommandHandler = async (params, allowTextComm
       },
     };
   }
-  let sentinelWritten = false;
+  let sentinelPath: string | null = null;
   try {
     if (sentinelPayload) {
-      await writeRestartSentinel(sentinelPayload);
-      sentinelWritten = true;
+      sentinelPath = await writeRestartSentinel(sentinelPayload);
     }
   } catch (err) {
     logVerbose(`failed to write /restart sentinel: ${String(err)}`);
@@ -768,9 +744,7 @@ export const handleRestartCommand: CommandHandler = async (params, allowTextComm
   }
   const restartMethod = triggerOpenClawRestart();
   if (!restartMethod.ok) {
-    if (sentinelWritten) {
-      await clearRestartSentinel();
-    }
+    await removeRestartSentinelFile(sentinelPath);
     const detail = restartMethod.detail ? ` Details: ${restartMethod.detail}` : "";
     return {
       shouldContinue: false,

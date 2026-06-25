@@ -12,7 +12,7 @@ const {
   formatDoctorNonInteractiveHintMock,
   isRestartEnabledMock,
   callGatewayToolMock,
-  clearRestartSentinelMock,
+  removeRestartSentinelFileMock,
   scheduleGatewaySigusr1RestartMock,
   writeRestartSentinelMock,
 } = vi.hoisted(() => ({
@@ -30,8 +30,8 @@ const {
     () =>
       "Recommended follow-up: run openclaw doctor --non-interactive in a terminal or approvals-capable OpenClaw surface.",
   ),
-  writeRestartSentinelMock: vi.fn(async (_payload: RestartSentinelPayload) => undefined),
-  clearRestartSentinelMock: vi.fn(async () => undefined),
+  writeRestartSentinelMock: vi.fn(async (_payload: RestartSentinelPayload) => "/tmp/restart"),
+  removeRestartSentinelFileMock: vi.fn(async (_path: string | null | undefined) => undefined),
   scheduleGatewaySigusr1RestartMock: vi.fn((_opts?: ScheduleGatewayRestartArgs) => ({
     ok: true,
     pid: 123,
@@ -59,7 +59,7 @@ vi.mock("../../infra/restart-sentinel.js", async () => {
   return {
     ...actual,
     formatDoctorNonInteractiveHint: formatDoctorNonInteractiveHintMock,
-    clearRestartSentinel: clearRestartSentinelMock,
+    removeRestartSentinelFile: removeRestartSentinelFileMock,
     writeRestartSentinel: writeRestartSentinelMock,
   };
 });
@@ -115,8 +115,8 @@ describe("gateway tool restart continuation", () => {
       "Recommended follow-up: run openclaw doctor --non-interactive in a terminal or approvals-capable OpenClaw surface.",
     );
     writeRestartSentinelMock.mockReset();
-    writeRestartSentinelMock.mockResolvedValue(undefined);
-    clearRestartSentinelMock.mockClear();
+    writeRestartSentinelMock.mockResolvedValue("/tmp/restart");
+    removeRestartSentinelFileMock.mockClear();
     scheduleGatewaySigusr1RestartMock.mockReset();
     scheduleGatewaySigusr1RestartMock.mockReturnValue({
       ok: true,
@@ -354,7 +354,7 @@ describe("gateway tool restart continuation", () => {
     await scheduledArgs.emitHooks?.beforeEmit?.();
     await scheduledArgs.emitHooks?.afterEmitRejected?.();
 
-    expect(clearRestartSentinelMock).toHaveBeenCalledOnce();
+    expect(removeRestartSentinelFileMock).toHaveBeenCalledWith("/tmp/restart");
   });
 
   it("uses the runtime session for update.run continuation routing (#86742)", async () => {

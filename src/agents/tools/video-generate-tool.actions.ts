@@ -14,7 +14,6 @@ import {
   findDuplicateGuardVideoGenerationTaskForSession,
 } from "../video-generation-task-status.js";
 import {
-  createMediaGenerateDuplicateGuardResult,
   createMediaGenerateProviderListActionResult,
   createMediaGenerateTaskStatusActions,
   type MediaGenerateActionResult,
@@ -120,12 +119,24 @@ export function createVideoGenerateDuplicateGuardResult(
   sessionKey?: string,
   params?: { prompt?: string; requestKey?: string },
 ): VideoGenerateActionResult | undefined {
-  return createMediaGenerateDuplicateGuardResult({
-    sessionKey,
+  const blockingTask = findDuplicateGuardVideoGenerationTaskForSession(sessionKey, {
     prompt: params?.prompt,
     requestKey: params?.requestKey,
-    findDuplicateTask: findDuplicateGuardVideoGenerationTaskForSession,
-    buildStatusText: buildVideoGenerationTaskStatusText,
-    buildStatusDetails: buildVideoGenerationTaskStatusDetails,
   });
+  if (!blockingTask) {
+    return undefined;
+  }
+  return {
+    content: [
+      {
+        type: "text",
+        text: buildVideoGenerationTaskStatusText(blockingTask, { duplicateGuard: true }),
+      },
+    ],
+    details: {
+      action: "status",
+      duplicateGuard: true,
+      ...buildVideoGenerationTaskStatusDetails(blockingTask),
+    },
+  };
 }

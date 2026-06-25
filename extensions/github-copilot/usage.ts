@@ -1,6 +1,5 @@
 // Github Copilot plugin module implements usage behavior.
 import { buildCopilotIdeHeaders } from "openclaw/plugin-sdk/provider-auth";
-import { readProviderJsonResponse } from "openclaw/plugin-sdk/provider-http";
 import {
   buildUsageHttpErrorSnapshot,
   fetchJson,
@@ -42,10 +41,7 @@ export async function fetchCopilotUsage(
     });
   }
 
-  const data = await readProviderJsonResponse<CopilotUsageResponse>(
-    res,
-    "github-copilot-usage",
-  );
+  const data = (await res.json()) as CopilotUsageResponse;
   const windows: UsageWindow[] = [];
 
   if (data.quota_snapshots?.premium_interactions) {

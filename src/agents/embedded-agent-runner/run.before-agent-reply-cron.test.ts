@@ -27,7 +27,6 @@ function firstAttemptParams(): {
   modelRun?: boolean;
   promptMode?: string;
   promptCacheKey?: string;
-  suppressLiveStreamOutput?: boolean;
 } {
   const call = mockedRunEmbeddedAttempt.mock.calls[0] as
     | [
@@ -36,7 +35,6 @@ function firstAttemptParams(): {
           modelRun?: boolean;
           promptMode?: string;
           promptCacheKey?: string;
-          suppressLiveStreamOutput?: boolean;
         },
       ]
     | undefined;
@@ -89,9 +87,6 @@ describe("runEmbeddedAgent cron before_agent_reply seam", () => {
     expect(hookContext?.sessionKey).toBe("test-key");
     expect(hookContext?.workspaceDir).toBe("/tmp/workspace");
     expect(hookContext?.trigger).toBe("cron");
-    expect(hookContext?.senderId).toBeUndefined();
-    expect(hookContext?.chatId).toBeUndefined();
-    expect(hookContext?.channel).toBeUndefined();
     expect(mockedRunEmbeddedAttempt).not.toHaveBeenCalled();
     expect(result.payloads?.[0]?.text).toBe("dreaming claimed");
   });
@@ -188,16 +183,5 @@ describe("runEmbeddedAgent cron before_agent_reply seam", () => {
     });
 
     expect(firstAttemptParams().promptCacheKey).toBe("cron-cache-key");
-  });
-
-  it("forwards suppressed live stream output into the embedded attempt", async () => {
-    mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult({ promptError: null }));
-
-    await runEmbeddedAgent({
-      ...overflowBaseRunParams,
-      suppressLiveStreamOutput: true,
-    });
-
-    expect(firstAttemptParams().suppressLiveStreamOutput).toBe(true);
   });
 });

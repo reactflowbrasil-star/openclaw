@@ -43,10 +43,9 @@ type InlineSessionHistoryAppend = {
 
 type SessionHistoryTranscriptTarget = {
   agentId?: string;
-  sessionEntry?: { sessionFile?: string; sessionId?: string };
   sessionId: string;
-  sessionKey: string;
   storePath?: string;
+  sessionFile?: string;
 };
 
 type SessionHistoryRawSnapshot = {
@@ -365,9 +364,8 @@ export class SessionHistorySseState {
       const snapshot = await readRecentSessionMessagesWithStatsAsync(
         {
           agentId: this.target.agentId,
-          sessionEntry: this.target.sessionEntry,
+          sessionFile: this.target.sessionFile,
           sessionId: this.target.sessionId,
-          sessionKey: this.target.sessionKey,
           storePath: this.target.storePath,
         },
         {
@@ -385,9 +383,8 @@ export class SessionHistorySseState {
     const snapshot = await readSessionMessagesWithSourceAsync(
       {
         agentId: this.target.agentId,
-        sessionEntry: this.target.sessionEntry,
+        sessionFile: this.target.sessionFile,
         sessionId: this.target.sessionId,
-        sessionKey: this.target.sessionKey,
         storePath: this.target.storePath,
       },
       {

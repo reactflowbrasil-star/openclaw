@@ -3,11 +3,6 @@ import net from "node:net";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stripAnsi } from "../../packages/terminal-core/src/ansi.js";
 import { mockProcessPlatform } from "../test-utils/vitest-spies.js";
-import {
-  getWindowsPowerShellExePath,
-  getWindowsSystem32ExePath,
-  getWindowsWmicExePath,
-} from "./windows-install-roots.js";
 
 const runCommandWithTimeoutMock = vi.hoisted(() => vi.fn());
 
@@ -427,7 +422,7 @@ describe("inspectPortUsage on Windows", () => {
     setPlatform("win32");
     runCommandWithTimeoutMock.mockImplementation(async (argv: string[]) => {
       const [command] = argv;
-      if (command === getWindowsSystem32ExePath("netstat.exe")) {
+      if (command === "netstat") {
         return {
           stdout:
             "  TCP    127.0.0.1:50123    127.0.0.1:18789    ESTABLISHED    4242\r\n" +
@@ -436,10 +431,10 @@ describe("inspectPortUsage on Windows", () => {
           code: 0,
         };
       }
-      if (command === getWindowsSystem32ExePath("tasklist.exe")) {
+      if (command === "tasklist") {
         return { stdout: "Image Name: node.exe\r\n", stderr: "", code: 0 };
       }
-      if (command === getWindowsPowerShellExePath()) {
+      if (command === "powershell") {
         return {
           stdout:
             '"C:\\Program Files\\nodejs\\node.exe" C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\openclaw\\dist\\index.js logs --follow\r\n',
@@ -465,17 +460,17 @@ describe("inspectPortUsage on Windows", () => {
     setPlatform("win32");
     runCommandWithTimeoutMock.mockImplementation(async (argv: string[]) => {
       const [command] = argv;
-      if (command === getWindowsSystem32ExePath("netstat.exe")) {
+      if (command === "netstat") {
         return {
           stdout: "  TCP    127.0.0.1:18789    0.0.0.0:0    LISTENING    4242\r\n",
           stderr: "",
           code: 0,
         };
       }
-      if (command === getWindowsSystem32ExePath("tasklist.exe")) {
+      if (command === "tasklist") {
         return { stdout: "Image Name: node.exe\r\n", stderr: "", code: 0 };
       }
-      if (command === getWindowsPowerShellExePath()) {
+      if (command === "powershell") {
         return {
           stdout:
             '"C:\\Program Files\\nodejs\\node.exe" C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\openclaw\\dist\\index.js gateway run\r\n',
@@ -501,7 +496,7 @@ describe("inspectPortUsage on Windows", () => {
     setPlatform("win32");
     runCommandWithTimeoutMock.mockImplementation(async (argv: string[]) => {
       const [command] = argv;
-      if (command === getWindowsSystem32ExePath("netstat.exe")) {
+      if (command === "netstat") {
         return {
           stdout:
             "  TCP    127.0.0.1:187890    0.0.0.0:0    LISTENING    9000\r\n" +
@@ -522,20 +517,20 @@ describe("inspectPortUsage on Windows", () => {
     setPlatform("win32");
     runCommandWithTimeoutMock.mockImplementation(async (argv: string[]) => {
       const [command] = argv;
-      if (command === getWindowsSystem32ExePath("netstat.exe")) {
+      if (command === "netstat") {
         return {
           stdout: "  TCP    127.0.0.1:18789    0.0.0.0:0    LISTENING    4242\r\n",
           stderr: "",
           code: 0,
         };
       }
-      if (command === getWindowsSystem32ExePath("tasklist.exe")) {
+      if (command === "tasklist") {
         return { stdout: "Image Name: node.exe\r\n", stderr: "", code: 0 };
       }
-      if (command === getWindowsPowerShellExePath()) {
+      if (command === "powershell") {
         return { stdout: "", stderr: "access denied", code: 1 };
       }
-      if (command === getWindowsWmicExePath()) {
+      if (command === "wmic") {
         return {
           stdout: "CommandLine=node.exe C:\\openclaw\\dist\\index.js gateway run\r\n",
           stderr: "",
@@ -549,6 +544,6 @@ describe("inspectPortUsage on Windows", () => {
 
     expect(result.listeners[0]?.commandLine).toContain("openclaw");
     const commandNames = runCommandWithTimeoutMock.mock.calls.map(([argv]) => argv[0]);
-    expect(commandNames).toContain(getWindowsWmicExePath());
+    expect(commandNames).toContain("wmic");
   });
 });

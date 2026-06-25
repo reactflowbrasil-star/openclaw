@@ -7,7 +7,7 @@ import { DEEPINFRA_BASE_URL, DEEPINFRA_DEFAULT_MODEL_REF } from "./provider-mode
 
 export { DEEPINFRA_BASE_URL, DEEPINFRA_DEFAULT_MODEL_REF };
 
-export function applyDeepInfraConfig(
+export function applyDeepInfraProviderConfig(
   cfg: OpenClawConfig,
   modelRef: string = DEEPINFRA_DEFAULT_MODEL_REF,
 ): OpenClawConfig {
@@ -17,7 +17,7 @@ export function applyDeepInfraConfig(
     alias: models[modelRef]?.alias ?? "DeepInfra",
   };
 
-  return applyAgentDefaultModelPrimary({
+  return {
     ...cfg,
     agents: {
       ...cfg.agents,
@@ -26,5 +26,12 @@ export function applyDeepInfraConfig(
         models,
       },
     },
-  }, modelRef);
+  };
+}
+
+export function applyDeepInfraConfig(
+  cfg: OpenClawConfig,
+  modelRef: string = DEEPINFRA_DEFAULT_MODEL_REF,
+): OpenClawConfig {
+  return applyAgentDefaultModelPrimary(applyDeepInfraProviderConfig(cfg, modelRef), modelRef);
 }

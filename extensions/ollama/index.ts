@@ -41,7 +41,6 @@ import {
   OLLAMA_CLOUD_DEFAULT_MODELS,
   OLLAMA_CLOUD_PROVIDER_ID,
   OLLAMA_DEFAULT_BASE_URL,
-  OLLAMA_GLM52_CLOUD_MODEL_ID,
 } from "./src/defaults.js";
 import {
   OLLAMA_DEFAULT_API_KEY,
@@ -80,6 +79,8 @@ const dynamicModelCache = new Map<string, ProviderRuntimeModel[]>();
 const OLLAMA_CLOUD_DEFAULT_MODEL_REF = `${OLLAMA_CLOUD_PROVIDER_ID}/${OLLAMA_CLOUD_DEFAULT_MODELS[0]}`;
 const OLLAMA_CONFIGURED_SHOW_CONCURRENCY = 4;
 const OLLAMA_CONFIGURED_SHOW_MAX_MODELS = 8;
+const OLLAMA_API_KEY_ENV_REF_RE = /^[A-Z_][A-Z0-9_]*$/u;
+
 function buildDynamicCacheKey(provider: string, baseUrl: string | undefined): string {
   return `${provider}\0${baseUrl ?? ""}`;
 }
@@ -181,7 +182,10 @@ function readEnvBackedOllamaApiKey(value: unknown, env: NodeJS.ProcessEnv): stri
   if (ref?.source === "env") {
     return readConcreteOllamaApiKey(env[ref.id.trim()]);
   }
-  return undefined;
+  const apiKey = readConfiguredOllamaApiKey(value);
+  return apiKey && OLLAMA_API_KEY_ENV_REF_RE.test(apiKey)
+    ? readConcreteOllamaApiKey(env[apiKey])
+    : undefined;
 }
 
 function isAmbientOllamaApiKeyMarker(value: string | undefined): boolean {
@@ -191,7 +195,7 @@ function isAmbientOllamaApiKeyMarker(value: string | undefined): boolean {
 function readUsableOllamaShowApiKey(params: {
   env: NodeJS.ProcessEnv;
   allowAmbientEnvFallback: boolean;
-  explicitApiKey?: unknown;
+  explicitApiKey?: string;
   resolved?: { apiKey?: unknown; discoveryApiKey?: unknown };
 }): string | undefined {
   const explicitEnvApiKey = readEnvBackedOllamaApiKey(params.explicitApiKey, params.env);
@@ -214,7 +218,7 @@ function readUsableOllamaShowApiKey(params: {
     return resolvedEnvApiKey;
   }
   const apiKey = readConcreteOllamaApiKey(params.resolved?.apiKey);
-  if (apiKey) {
+  if (apiKey && !OLLAMA_API_KEY_ENV_REF_RE.test(apiKey)) {
     return apiKey;
   }
   return params.allowAmbientEnvFallback
@@ -302,36 +306,9 @@ function buildStaticOllamaCloudProvider(): ModelProviderConfig {
   };
 }
 
-async function buildOllamaCloudProvider(apiKey?: string): Promise<ModelProviderConfig> {
-  const discovered = await buildOllamaProvider(OLLAMA_CLOUD_BASE_URL, {
-    ...(apiKey ? { apiKey } : {}),
-    quiet: true,
-  });
-  if (!discovered.models?.length) {
-    return buildStaticOllamaCloudProvider();
-  }
-  if (!apiKey || discovered.models.some((model) => model.id === OLLAMA_GLM52_CLOUD_MODEL_ID)) {
-    return discovered;
-  }
-  const showInfo = await queryOllamaModelShowInfo(
-    OLLAMA_CLOUD_BASE_URL,
-    OLLAMA_GLM52_CLOUD_MODEL_ID,
-    { apiKey },
-  );
-  if (typeof showInfo.contextWindow !== "number" && (showInfo.capabilities?.length ?? 0) === 0) {
-    return discovered;
-  }
-  return {
-    ...discovered,
-    models: [
-      ...discovered.models,
-      buildOllamaModelDefinition(
-        OLLAMA_GLM52_CLOUD_MODEL_ID,
-        showInfo.contextWindow,
-        showInfo.capabilities,
-      ),
-    ],
-  };
+async function buildOllamaCloudProvider(): Promise<ModelProviderConfig> {
+  const discovered = await buildOllamaProvider(OLLAMA_CLOUD_BASE_URL, { quiet: true });
+  return discovered.models?.length ? discovered : buildStaticOllamaCloudProvider();
 }
 
 async function resolveRequestedDynamicOllamaModel(params: {
@@ -383,7 +360,7 @@ async function augmentConfiguredOllamaCatalogModels(params: {
   const showApiKey = readUsableOllamaShowApiKey({
     env: params.env,
     allowAmbientEnvFallback: !isLocalBaseUrl,
-    explicitApiKey: configuredProvider?.apiKey,
+    explicitApiKey: readConfiguredOllamaApiKey(configuredProvider?.apiKey),
     resolved: params.resolveProviderApiKey?.(params.provider),
   });
   if (!isLocalBaseUrl && !showApiKey) {
@@ -480,19 +457,13 @@ export default definePluginEntry({
       catalog: {
         order: "simple",
         run: async (ctx: ProviderCatalogContext) => {
-          const resolvedAuth = ctx.resolveProviderApiKey(OLLAMA_CLOUD_PROVIDER_ID);
-          const apiKey = resolvedAuth.apiKey ?? resolvedAuth.discoveryApiKey;
+          const apiKey = ctx.resolveProviderApiKey(OLLAMA_CLOUD_PROVIDER_ID).apiKey;
           if (!apiKey) {
             return null;
           }
-          const discoveryApiKey = readUsableOllamaShowApiKey({
-            env: ctx.env,
-            allowAmbientEnvFallback: true,
-            resolved: resolvedAuth,
-          });
           return {
             provider: {
-              ...(await buildOllamaCloudProvider(discoveryApiKey)),
+              ...(await buildOllamaCloudProvider()),
               apiKey,
             },
           };
@@ -524,13 +495,6 @@ export default definePluginEntry({
       resolveReasoningOutputMode: () => "native",
       resolveThinkingProfile: resolveOllamaThinkingProfile,
       wrapStreamFn: createConfiguredOllamaCompatStreamWrapper,
-      resolveDynamicModel: ({ provider, modelId }) => {
-        const cloudProvider = buildStaticOllamaCloudProvider();
-        const model = cloudProvider.models?.find((entry) => entry.id === modelId);
-        return model
-          ? toDynamicOllamaModel({ provider, providerConfig: cloudProvider, model })
-          : undefined;
-      },
       augmentModelCatalog: async (ctx) =>
         await augmentConfiguredOllamaCatalogModels({
           config: ctx.config,

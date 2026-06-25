@@ -372,7 +372,7 @@ public struct OpenClawChatView: View {
                 systemImage: "bubble.left.and.bubble.right.fill",
                 title: self.emptyStateTitle,
                 message: self.emptyStateMessage,
-                tint: OpenClawChatTheme.accent,
+                tint: .accentColor,
                 actionTitle: nil,
                 action: nil)
                 .padding(.horizontal, 24)

@@ -85,41 +85,33 @@ export function consumeGatewayFastPathRootOptionToken(
   return 0;
 }
 
-function resolveGatewayCommandStart(argv: string[]): {
-  args: string[];
-  startIndex: number;
-} | null {
+/** Resolve the gateway command path from raw argv for catalog/policy lookups. */
+export function resolveGatewayCatalogCommandPath(argv: string[]): string[] | null {
   const args = argv.slice(2);
+  let sawGateway = false;
+
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (!arg || arg === "--") {
-      return null;
-    }
-    const consumed = consumeRootOptionToken(args, index);
-    if (consumed > 0) {
-      index += consumed - 1;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      continue;
-    }
-    return arg === "gateway" ? { args, startIndex: index + 1 } : null;
-  }
-  return null;
-}
-
-/** Resolve the gateway command path from raw argv for catalog/policy lookups. */
-export function resolveGatewayCatalogCommandPath(argv: string[]): string[] | null {
-  const gateway = resolveGatewayCommandStart(argv);
-  if (!gateway) {
-    return null;
-  }
-  for (let index = gateway.startIndex; index < gateway.args.length; index += 1) {
-    const arg = gateway.args[index];
-    if (!arg || arg === "--") {
       break;
     }
-    const consumed = consumeGatewayRunOptionToken(gateway.args, index);
+    if (!sawGateway) {
+      const consumed = consumeRootOptionToken(args, index);
+      if (consumed > 0) {
+        index += consumed - 1;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        continue;
+      }
+      if (arg !== "gateway") {
+        return null;
+      }
+      sawGateway = true;
+      continue;
+    }
+
+    const consumed = consumeGatewayRunOptionToken(args, index);
     if (consumed > 0) {
       index += consumed - 1;
       continue;
@@ -130,31 +122,44 @@ export function resolveGatewayCatalogCommandPath(argv: string[]): string[] | nul
     return ["gateway", arg];
   }
 
-  return ["gateway"];
+  return sawGateway ? ["gateway"] : null;
 }
 
 /** Resolve destructive gateway-run flags before Commander registration. */
 export function resolveGatewayRunPreBootstrapOptions(
   argv: string[],
 ): { force: boolean; reset: boolean } | null {
-  const gateway = resolveGatewayCommandStart(argv);
-  if (!gateway) {
-    return null;
-  }
+  const args = argv.slice(2);
   let force = false;
   let reset = false;
+  let sawGateway = false;
   let sawRun = false;
 
-  for (let index = gateway.startIndex; index < gateway.args.length; index += 1) {
-    const arg = gateway.args[index];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
     if (!arg || arg === "--") {
       break;
+    }
+    if (!sawGateway) {
+      const consumed = consumeRootOptionToken(args, index);
+      if (consumed > 0) {
+        index += consumed - 1;
+        continue;
+      }
+      if (arg.startsWith("-")) {
+        continue;
+      }
+      if (arg !== "gateway") {
+        return null;
+      }
+      sawGateway = true;
+      continue;
     }
     if (!sawRun && arg === "run") {
       sawRun = true;
       continue;
     }
-    const consumed = consumeGatewayRunPreBootstrapOptionToken(gateway.args, index);
+    const consumed = consumeGatewayRunPreBootstrapOptionToken(args, index);
     if (consumed > 0) {
       if (arg === "--force") {
         force = true;
@@ -174,5 +179,5 @@ export function resolveGatewayRunPreBootstrapOptions(
     }
   }
 
-  return { force, reset };
+  return sawGateway ? { force, reset } : null;
 }

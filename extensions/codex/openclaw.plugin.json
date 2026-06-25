@@ -152,10 +152,10 @@
             ]
           },
           "url": { "type": "string" },
-          "authToken": { "type": ["string", "object"] },
+          "authToken": { "type": "string" },
           "headers": {
             "type": "object",
-            "additionalProperties": { "type": ["string", "object"] }
+            "additionalProperties": { "type": "string" }
           },
           "clearEnv": {
             "type": "array",
@@ -252,14 +252,6 @@
           }
         }
       }
-    }
-  },
-  "configContracts": {
-    "secretInputs": {
-      "paths": [
-        { "path": "appServer.authToken", "expected": "string" },
-        { "path": "appServer.headers.*", "expected": "string" }
-      ]
     }
   },
   "uiHints": {
@@ -390,7 +382,6 @@
     "appServer.headers": {
       "label": "Headers",
       "help": "Additional headers sent to the WebSocket app-server.",
-      "sensitive": true,
       "advanced": true
     },
     "appServer.clearEnv": {

@@ -9,7 +9,6 @@ import type { AgentMessage } from "../../runtime/index.js";
 import { stripToolResultDetails } from "../../session-transcript-repair.js";
 import { normalizeAssistantReplayContent } from "../replay-history.js";
 import { markTranscriptPromptText } from "../tool-result-context-guard.js";
-import { isRunnerToolCallBlockType } from "./attempt.tool-call-block-type.js";
 import type { RuntimeContextCustomMessage } from "./runtime-context-prompt.js";
 
 type LlmBoundaryOptions = {
@@ -61,8 +60,22 @@ export function normalizeMessagesForCurrentPromptBoundary(params: {
   includeTimestamp?: boolean;
   currentUserTimestamp?: number;
 }): AgentMessage[] {
-  const { message, options } = buildCurrentPromptBoundaryInput(params);
-  return normalizeMessagesForLlmBoundary([...params.messages, message], options).slice(0, -1);
+  const promptMessage = {
+    role: "user" as const,
+    content: [{ type: "text" as const, text: params.prompt }],
+    timestamp: params.currentUserTimestamp ?? Date.now(),
+  };
+  const boundaryOptions =
+    params.timezone || params.includeTimestamp === false
+      ? {
+          ...(params.timezone ? { timezone: params.timezone } : {}),
+          ...(params.includeTimestamp === false ? { includeTimestamp: false } : {}),
+        }
+      : undefined;
+  return normalizeMessagesForLlmBoundary(
+    [...params.messages, promptMessage],
+    boundaryOptions,
+  ).slice(0, -1);
 }
 
 export function normalizeCurrentPromptTextForLlmBoundary(params: {
@@ -71,33 +84,21 @@ export function normalizeCurrentPromptTextForLlmBoundary(params: {
   includeTimestamp?: boolean;
   currentUserTimestamp?: number;
 }): string {
-  const { message, options } = buildCurrentPromptBoundaryInput(params);
-  const [normalized] = normalizeMessagesForLlmBoundary([message], options);
-  const content = (normalized as { content?: unknown } | undefined)?.content;
-  return typeof content === "string" ? content : params.prompt;
-}
-
-function buildCurrentPromptBoundaryInput(params: {
-  prompt: string;
-  timezone?: string;
-  includeTimestamp?: boolean;
-  currentUserTimestamp?: number;
-}): { message: AgentMessage; options?: LlmBoundaryOptions } {
-  const options =
+  const promptMessage = {
+    role: "user" as const,
+    content: [{ type: "text" as const, text: params.prompt }],
+    timestamp: params.currentUserTimestamp ?? Date.now(),
+  };
+  const boundaryOptions =
     params.timezone || params.includeTimestamp === false
       ? {
           ...(params.timezone ? { timezone: params.timezone } : {}),
           ...(params.includeTimestamp === false ? { includeTimestamp: false } : {}),
         }
       : undefined;
-  return {
-    message: {
-      role: "user",
-      content: [{ type: "text", text: params.prompt }],
-      timestamp: params.currentUserTimestamp ?? Date.now(),
-    },
-    options,
-  };
+  const [normalized] = normalizeMessagesForLlmBoundary([promptMessage], boundaryOptions);
+  const content = (normalized as { content?: unknown } | undefined)?.content;
+  return typeof content === "string" ? content : params.prompt;
 }
 
 /**
@@ -632,6 +633,6 @@ function isToolCallAssistantMessage(message: AgentMessage): boolean {
       return false;
     }
     const type = (block as { type?: unknown }).type;
-    return isRunnerToolCallBlockType(type);
+    return type === "toolCall" || type === "toolUse" || type === "functionCall";
   });
 }

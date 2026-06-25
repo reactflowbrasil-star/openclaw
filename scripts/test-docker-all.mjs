@@ -43,10 +43,6 @@ const DEFAULT_PREFLIGHT_RUN_TIMEOUT_MS = 60_000;
 const CLEANUP_SMOKE_NAME = "cleanup-smoke";
 export const SHELL_CAPTURE_MAX_CHARS = 1024 * 1024;
 export const LOG_TAIL_MAX_BYTES = 1024 * 1024;
-const SHELL_TIMEOUT_KILL_GRACE_MS = 10_000;
-const SHELL_POST_FORCE_KILL_WAIT_MS = 1_000;
-const SHELL_PROCESS_GROUP_EXIT_POLL_MS = 25;
-const MAX_TIMER_TIMEOUT_MS = 2_147_000_000;
 const DEFAULT_TIMINGS_FILE = path.join(ROOT_DIR, ".artifacts/docker-tests/lane-timings.json");
 const DEFAULT_GITHUB_WORKFLOW = "openclaw-live-and-e2e-checks-reusable.yml";
 const IS_MAIN = process.argv[1]
@@ -134,24 +130,6 @@ function parseBool(raw, fallback) {
     return fallback;
   }
   return !/^(?:0|false|no)$/i.test(raw);
-}
-
-function numericTimerValueMs(valueMs) {
-  const value = Number(valueMs);
-  return Number.isFinite(value) ? Math.floor(value) : undefined;
-}
-
-function resolveTimerTimeoutMs(valueMs, fallbackMs = MAX_TIMER_TIMEOUT_MS) {
-  const value = numericTimerValueMs(valueMs) ?? numericTimerValueMs(fallbackMs);
-  return Math.min(Math.max(value ?? MAX_TIMER_TIMEOUT_MS, 1), MAX_TIMER_TIMEOUT_MS);
-}
-
-function resolveOptionalTimerTimeoutMs(valueMs) {
-  const value = numericTimerValueMs(valueMs);
-  if (value === undefined || value <= 0) {
-    return undefined;
-  }
-  return resolveTimerTimeoutMs(value);
 }
 
 function resourceLimitsSummary(resourceLimits) {
@@ -573,26 +551,9 @@ export function dockerPreflightSmokeCommand(arch = process.arch) {
   return `docker run --rm --platform ${shellQuote(platform)} alpine:3.20 true`;
 }
 
-export function runShellCommand({
-  command,
-  env,
-  label,
-  logFile,
-  timeoutMs,
-  noOutputTimeoutMs,
-  timeoutKillGraceMs = SHELL_TIMEOUT_KILL_GRACE_MS,
-}) {
-  if (activeChildrenShutdownPromise) {
-    return activeChildrenShutdownPromise.then(() => shellCommandSkippedForShutdown());
-  }
+export function runShellCommand({ command, env, label, logFile, timeoutMs, noOutputTimeoutMs }) {
   return new Promise((resolve) => {
-    const resolvedTimeoutMs = resolveOptionalTimerTimeoutMs(timeoutMs);
-    const resolvedNoOutputTimeoutMs = resolveOptionalTimerTimeoutMs(noOutputTimeoutMs);
-    const resolvedTimeoutKillGraceMs = resolveTimerTimeoutMs(
-      timeoutKillGraceMs,
-      SHELL_TIMEOUT_KILL_GRACE_MS,
-    );
-    const pipeOutput = Boolean(logFile || resolvedNoOutputTimeoutMs);
+    const pipeOutput = Boolean(logFile || noOutputTimeoutMs > 0);
     const child = spawn("bash", ["-c", command], {
       cwd: ROOT_DIR,
       detached: process.platform !== "win32",
@@ -603,7 +564,6 @@ export function runShellCommand({
     let timedOut = false;
     let noOutputTimedOut = false;
     let killTimer;
-    let killAt;
     let stream;
     let noOutputTimer;
     const terminateForTimeout = (message, options = {}) => {
@@ -618,30 +578,26 @@ export function runShellCommand({
         console.error(`==> [${label}] ${message}; sending SIGTERM`);
       }
       terminateChild(child, "SIGTERM");
-      killAt = Date.now() + resolvedTimeoutKillGraceMs;
-      killTimer = setTimeout(
-        () => terminateChild(child, "SIGKILL"),
-        resolvedTimeoutKillGraceMs,
-      );
+      killTimer = setTimeout(() => terminateChild(child, "SIGKILL"), 10_000);
       killTimer.unref?.();
     };
     const resetNoOutputTimer = () => {
-      if (!resolvedNoOutputTimeoutMs || timedOut) {
+      if (!noOutputTimeoutMs || noOutputTimeoutMs <= 0 || timedOut) {
         return;
       }
       if (noOutputTimer) {
         clearTimeout(noOutputTimer);
       }
       noOutputTimer = setTimeout(() => {
-        terminateForTimeout(`no output for ${resolvedNoOutputTimeoutMs}ms`, { noOutput: true });
-      }, resolvedNoOutputTimeoutMs);
+        terminateForTimeout(`no output for ${noOutputTimeoutMs}ms`, { noOutput: true });
+      }, noOutputTimeoutMs);
       noOutputTimer.unref?.();
     };
     const timeoutTimer =
-      resolvedTimeoutMs !== undefined
+      timeoutMs > 0
         ? setTimeout(() => {
-            terminateForTimeout(`timeout after ${resolvedTimeoutMs}ms`);
-          }, resolvedTimeoutMs)
+            terminateForTimeout(`timeout after ${timeoutMs}ms`);
+          }, timeoutMs)
         : undefined;
     timeoutTimer?.unref?.();
 
@@ -671,31 +627,23 @@ export function runShellCommand({
       if (noOutputTimer) {
         clearTimeout(noOutputTimer);
       }
-      const finish = () => {
-        if (killTimer) {
-          clearTimeout(killTimer);
-        }
-        killAt = undefined;
-        activeChildren.delete(child);
-        const exitCode = typeof status === "number" ? status : signal ? 128 : 1;
-        if (stream) {
-          stream.write(
-            `\n==> [${label}] finished: ${utcStamp()} status=${exitCode}${
-              noOutputTimedOut ? " noOutputTimedOut=true" : ""
-            }\n`,
-          );
-          stream.end();
-        }
-        resolve({ signal, status: exitCode, timedOut, noOutputTimedOut });
-      };
       if (timedOut) {
-        void finishTimedOutShellProcessTree(child, {
-          killAt,
-          timeoutKillGraceMs: resolvedTimeoutKillGraceMs,
-        }).then(finish, finish);
-        return;
+        terminateChild(child, "SIGKILL");
       }
-      finish();
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
+      activeChildren.delete(child);
+      const exitCode = typeof status === "number" ? status : signal ? 128 : 1;
+      if (stream) {
+        stream.write(
+          `\n==> [${label}] finished: ${utcStamp()} status=${exitCode}${
+            noOutputTimedOut ? " noOutputTimedOut=true" : ""
+          }\n`,
+        );
+        stream.end();
+      }
+      resolve({ signal, status: exitCode, timedOut, noOutputTimedOut });
     });
   });
 }
@@ -708,22 +656,8 @@ export function appendBoundedShellCapture(current, chunk, maxChars = SHELL_CAPTU
   return { text: combined.slice(-maxChars), truncated: true };
 }
 
-export function runShellCaptureCommand({
-  command,
-  env,
-  label,
-  timeoutMs,
-  timeoutKillGraceMs = SHELL_TIMEOUT_KILL_GRACE_MS,
-}) {
-  if (activeChildrenShutdownPromise) {
-    return activeChildrenShutdownPromise.then(() => shellCaptureSkippedForShutdown(label));
-  }
+export function runShellCaptureCommand({ command, env, label, timeoutMs }) {
   return new Promise((resolve) => {
-    const resolvedTimeoutMs = resolveOptionalTimerTimeoutMs(timeoutMs);
-    const resolvedTimeoutKillGraceMs = resolveTimerTimeoutMs(
-      timeoutKillGraceMs,
-      SHELL_TIMEOUT_KILL_GRACE_MS,
-    );
     const child = spawn("bash", ["-c", command], {
       cwd: ROOT_DIR,
       detached: process.platform !== "win32",
@@ -737,19 +671,14 @@ export function runShellCaptureCommand({
     let stderrTruncated = false;
     let timedOut = false;
     let killTimer;
-    let killAt;
     const timeoutTimer =
-      resolvedTimeoutMs !== undefined
+      timeoutMs > 0
         ? setTimeout(() => {
             timedOut = true;
             terminateChild(child, "SIGTERM");
-            killAt = Date.now() + resolvedTimeoutKillGraceMs;
-            killTimer = setTimeout(
-              () => terminateChild(child, "SIGKILL"),
-              resolvedTimeoutKillGraceMs,
-            );
+            killTimer = setTimeout(() => terminateChild(child, "SIGKILL"), 10_000);
             killTimer.unref?.();
-          }, resolvedTimeoutMs)
+          }, timeoutMs)
         : undefined;
     timeoutTimer?.unref?.();
     child.stdout.on("data", (chunk) => {
@@ -766,32 +695,24 @@ export function runShellCaptureCommand({
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
       }
-      const finish = () => {
-        if (killTimer) {
-          clearTimeout(killTimer);
-        }
-        killAt = undefined;
-        activeChildren.delete(child);
-        const exitCode = typeof status === "number" ? status : signal ? 128 : 1;
-        resolve({
-          label,
-          signal,
-          status: exitCode,
-          stderr,
-          stderrTruncated,
-          stdout,
-          stdoutTruncated,
-          timedOut,
-        });
-      };
       if (timedOut) {
-        void finishTimedOutShellProcessTree(child, {
-          killAt,
-          timeoutKillGraceMs: resolvedTimeoutKillGraceMs,
-        }).then(finish, finish);
-        return;
+        terminateChild(child, "SIGKILL");
       }
-      finish();
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
+      activeChildren.delete(child);
+      const exitCode = typeof status === "number" ? status : signal ? 128 : 1;
+      resolve({
+        label,
+        signal,
+        status: exitCode,
+        stderr,
+        stderrTruncated,
+        stdout,
+        stdoutTruncated,
+        timedOut,
+      });
     });
   });
 }
@@ -1304,70 +1225,6 @@ async function printFailureSummary(failures, tailLines) {
 }
 
 const activeChildren = new Set();
-let activeChildrenShutdownPromise;
-
-function shellCommandSkippedForShutdown() {
-  return {
-    noOutputTimedOut: false,
-    signal: null,
-    status: 143,
-    timedOut: false,
-  };
-}
-
-function shellCaptureSkippedForShutdown(label) {
-  return {
-    label,
-    signal: null,
-    status: 143,
-    stderr: "",
-    stderrTruncated: false,
-    stdout: "",
-    stdoutTruncated: false,
-    timedOut: false,
-  };
-}
-
-function shellProcessGroupAlive(child) {
-  if (process.platform === "win32" || !child.pid) {
-    return false;
-  }
-  try {
-    process.kill(-child.pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === "EPERM";
-  }
-}
-
-async function waitForShellProcessGroupExit(child, timeoutMs) {
-  const deadlineAt = Date.now() + timeoutMs;
-  while (Date.now() < deadlineAt) {
-    if (!shellProcessGroupAlive(child)) {
-      return true;
-    }
-    await new Promise((resolvePoll) => {
-      setTimeout(resolvePoll, SHELL_PROCESS_GROUP_EXIT_POLL_MS);
-    });
-  }
-  return !shellProcessGroupAlive(child);
-}
-
-async function finishTimedOutShellProcessTree(child, { killAt, timeoutKillGraceMs }) {
-  if (!shellProcessGroupAlive(child)) {
-    return;
-  }
-  const graceRemainingMs =
-    killAt === undefined ? timeoutKillGraceMs : Math.max(0, killAt - Date.now());
-  if (graceRemainingMs > 0) {
-    await waitForShellProcessGroupExit(child, graceRemainingMs);
-  }
-  if (shellProcessGroupAlive(child)) {
-    terminateChild(child, "SIGKILL");
-  }
-  await waitForShellProcessGroupExit(child, SHELL_POST_FORCE_KILL_WAIT_MS);
-}
-
 function terminateChild(child, signal) {
   if (process.platform !== "win32" && child.pid) {
     try {
@@ -1386,31 +1243,13 @@ function terminateActiveChildren(signal) {
   }
 }
 
-async function shutdownActiveChildren(signal, exitCode) {
-  if (activeChildrenShutdownPromise) {
-    terminateActiveChildren("SIGKILL");
-    return activeChildrenShutdownPromise;
-  }
-  const children = [...activeChildren];
-  terminateActiveChildren(signal);
-  activeChildrenShutdownPromise = Promise.all(
-    children.map((child) =>
-      finishTimedOutShellProcessTree(child, {
-        killAt: Date.now() + SHELL_TIMEOUT_KILL_GRACE_MS,
-        timeoutKillGraceMs: SHELL_TIMEOUT_KILL_GRACE_MS,
-      }),
-    ),
-  ).finally(() => {
-    process.exit(exitCode);
-  });
-  return activeChildrenShutdownPromise;
-}
-
 process.on("SIGINT", () => {
-  void shutdownActiveChildren("SIGINT", 130);
+  terminateActiveChildren("SIGINT");
+  process.exit(130);
 });
 process.on("SIGTERM", () => {
-  void shutdownActiveChildren("SIGTERM", 143);
+  terminateActiveChildren("SIGTERM");
+  process.exit(143);
 });
 
 async function main() {

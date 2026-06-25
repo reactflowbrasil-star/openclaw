@@ -308,19 +308,20 @@ export function createSlackMonitorContext(params: {
     threadTs?: string | null;
   }) => {
     const channelId = normalizeOptionalString(p.channelId) ?? "";
-    const senderId = normalizeOptionalString(p.senderId) ?? "";
-    const channelType = normalizeSlackChannelType(p.channelType, channelId);
-    const isDirectMessage = channelType === "im";
-    if (!channelId && (!isDirectMessage || !senderId)) {
+    if (!channelId) {
       return params.mainKey;
     }
+    const channelType = normalizeSlackChannelType(p.channelType, channelId);
+    const isDirectMessage = channelType === "im";
     const isGroup = channelType === "mpim";
     const from = isDirectMessage
-      ? `slack:${channelId || senderId}`
+      ? `slack:${channelId}`
       : isGroup
         ? `slack:group:${channelId}`
         : `slack:channel:${channelId}`;
     const chatType = isDirectMessage ? "direct" : isGroup ? "group" : "channel";
+    const senderId = normalizeOptionalString(p.senderId) ?? "";
+
     // Resolve through shared channel/account bindings so system events route to
     // the same agent session as regular inbound messages.
     try {

@@ -295,7 +295,7 @@ function replaceMarkers(content: string): string {
   return output;
 }
 
-export function sanitizeModelSpecialTokens(content: string): string {
+function replaceLlmSpecialTokenLiterals(content: string): string {
   let output = content;
   for (const literal of LLM_SPECIAL_TOKEN_LITERALS) {
     output = output.split(literal).join(SPECIAL_TOKEN_REPLACEMENT);
@@ -307,7 +307,7 @@ export function sanitizeModelSpecialTokens(content: string): string {
 }
 
 function sanitizeExternalContentText(content: string): string {
-  return sanitizeModelSpecialTokens(replaceMarkers(content));
+  return replaceLlmSpecialTokenLiterals(replaceMarkers(content));
 }
 
 export type WrapExternalContentOptions = {

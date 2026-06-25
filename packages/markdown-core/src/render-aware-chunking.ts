@@ -56,14 +56,11 @@ export function renderMarkdownIRChunksWithinLimit<TRendered>(
   }
 
   const normalizedLimit = resolveIntegerOption(options.limit, 1, { min: 1 });
-  // Treat the pending worklist as a stack so each dequeue/enqueue stays O(1).
-  // The initial reverse keeps the final order stable while avoiding shift/unshift
-  // moving every remaining chunk for long messages.
-  const pending = chunkMarkdownIR(options.ir, normalizedLimit).toReversed();
+  const pending = chunkMarkdownIR(options.ir, normalizedLimit);
   const finalized: MarkdownIR[] = [];
 
   while (pending.length > 0) {
-    const chunk = pending.pop();
+    const chunk = pending.shift();
     if (!chunk) {
       continue;
     }
@@ -80,12 +77,7 @@ export function renderMarkdownIRChunksWithinLimit<TRendered>(
       finalized.push(chunk);
       continue;
     }
-    for (let index = split.length - 1; index >= 0; index -= 1) {
-      const next = split[index];
-      if (next) {
-        pending.push(next);
-      }
-    }
+    pending.unshift(...split);
   }
 
   return coalesceWhitespaceOnlyMarkdownIRChunks(finalized, normalizedLimit, options).map(

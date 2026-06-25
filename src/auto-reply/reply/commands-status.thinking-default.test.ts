@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../../config/config.js";
 
 vi.mock("../../agents/fast-mode.js", () => ({
-  resolveFastModeState: () => ({ mode: false, enabled: false, source: "default" }),
+  resolveFastModeState: () => ({ enabled: false }),
 }));
 
 vi.mock("../../agents/model-auth-label.js", () => ({

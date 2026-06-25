@@ -35,9 +35,9 @@ set -e
 
 if [ "$status" -ne 0 ]; then
   echo "Docker OpenClaw bundle MCP tool availability smoke failed"
-  docker_e2e_print_log "$RUN_LOG"
+  cat "$RUN_LOG"
   exit "$status"
 fi
 
-docker_e2e_print_log "$RUN_LOG"
+cat "$RUN_LOG"
 echo "OK"

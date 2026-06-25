@@ -5,7 +5,6 @@
  */
 import path from "node:path";
 import {
-  normalizeFastMode,
   normalizeOptionalLowercaseString,
   readStringValue,
 } from "@openclaw/normalization-core/string-coerce";
@@ -22,7 +21,6 @@ import { callGateway } from "../../gateway/call.js";
 import { readSessionTitleFieldsFromTranscriptAsync } from "../../gateway/session-transcript-readers.js";
 import { deriveSessionTitle } from "../../gateway/session-utils.js";
 import { resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
-import { normalizeFastModeAutoOnSeconds, normalizeFastModeSource } from "../../shared/fast-mode.js";
 import { deliveryContextFromSession } from "../../utils/delivery-context.shared.js";
 import {
   optionalNonNegativeIntegerSchema,
@@ -32,7 +30,6 @@ import {
   describeSessionsListTool,
   SESSIONS_LIST_TOOL_DISPLAY_SUMMARY,
 } from "../tool-description-presets.js";
-import { stripToolMessages } from "./chat-history-text.js";
 import type { AnyAgentTool } from "./common.js";
 import {
   jsonResult,
@@ -52,6 +49,7 @@ import {
   resolveSandboxedSessionToolContext,
   type SessionListRow,
   type SessionRunStatus,
+  stripToolMessages,
 } from "./sessions-helpers.js";
 
 const SessionsListToolSchema = Type.Object({
@@ -158,9 +156,8 @@ export function createSessionsListTool(opts?: {
       const titleTargets: Array<{
         row: SessionListRow;
         titleEntry: SessionEntry;
-        sessionEntry: { sessionFile?: string; sessionId: string };
         sessionId: string;
-        sessionKey: string;
+        sessionFile?: string;
         agentId: string;
       }> = [];
 
@@ -266,9 +263,6 @@ export function createSessionsListTool(opts?: {
           }
         }
 
-        const effectiveFastMode = normalizeFastMode(entry.effectiveFastMode);
-        const effectiveFastModeSource = normalizeFastModeSource(entry.effectiveFastModeSource);
-        const fastAutoOnSeconds = normalizeFastModeAutoOnSeconds(entry.fastAutoOnSeconds);
         const row: SessionListRow = {
           key: displayKey,
           agentId: resolvedAgentId,
@@ -334,10 +328,7 @@ export function createSessionsListTool(opts?: {
                 )
             : undefined,
           thinkingLevel: readStringValue(entry.thinkingLevel),
-          fastMode: normalizeFastMode(entry.fastMode),
-          ...(effectiveFastMode !== undefined ? { effectiveFastMode } : {}),
-          ...(effectiveFastModeSource !== undefined ? { effectiveFastModeSource } : {}),
-          ...(fastAutoOnSeconds !== undefined ? { fastAutoOnSeconds } : {}),
+          fastMode: typeof entry.fastMode === "boolean" ? entry.fastMode : undefined,
           verboseLevel: readStringValue(entry.verboseLevel),
           reasoningLevel: readStringValue(entry.reasoningLevel),
           elevatedLevel: readStringValue(entry.elevatedLevel),
@@ -365,16 +356,8 @@ export function createSessionsListTool(opts?: {
               subject: readStringValue((entry as { subject?: unknown }).subject),
               updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : 0,
             },
-            sessionEntry: {
-              sessionId,
-              ...(sessionFile ? { sessionFile } : {}),
-            },
             sessionId,
-            sessionKey: resolveInternalSessionKey({
-              key,
-              alias,
-              mainKey,
-            }),
+            ...(sessionFile ? { sessionFile } : {}),
             agentId: resolvedAgentId,
           });
         }
@@ -402,9 +385,8 @@ export function createSessionsListTool(opts?: {
             const target = titleTargets[next];
             const fields = await readSessionTitleFieldsFromTranscriptAsync({
               agentId: target.agentId,
-              sessionEntry: target.sessionEntry,
+              sessionFile: target.sessionFile,
               sessionId: target.sessionId,
-              sessionKey: target.sessionKey,
               storePath,
             });
             if (includeDerivedTitles && !target.row.derivedTitle) {

@@ -110,18 +110,14 @@ systemctl --user daemon-reload
 ### Windows (Scheduled Task)
 
 Default task name is `OpenClaw Gateway` (or `OpenClaw Gateway (<profile>)`).
-The task script lives under your state dir as `gateway.cmd`; current installs may
-also create a windowless `gateway.vbs` launcher that Task Scheduler runs instead
-of opening `gateway.cmd` directly.
+The task script lives under your state dir.
 
 ```powershell
 schtasks /Delete /F /TN "OpenClaw Gateway"
-Remove-Item -Force "$env:USERPROFILE\.openclaw\gateway.cmd" -ErrorAction SilentlyContinue
-Remove-Item -Force "$env:USERPROFILE\.openclaw\gateway.vbs" -ErrorAction SilentlyContinue
+Remove-Item -Force "$env:USERPROFILE\.openclaw\gateway.cmd"
 ```
 
-If you used a profile, delete the matching task name and the `gateway.cmd` /
-`gateway.vbs` files under `~\.openclaw-<profile>`.
+If you used a profile, delete the matching task name and `~\.openclaw-<profile>\gateway.cmd`.
 
 ## Normal install vs source checkout
 

@@ -11,7 +11,6 @@ import {
   resolveAllAgentSessionStoreTargetsSync,
   runSessionRegistryMaintenanceForStore,
 } from "../config/sessions.js";
-import { normalizeCronLaneSegment } from "../cron/service/task-runs.js";
 import { loadCronJobsStoreSync, resolveCronJobsStorePath } from "../cron/store.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { getTaskById, updateTaskNotifyPolicyById } from "../tasks/runtime-internal.js";
@@ -25,6 +24,7 @@ import {
 import {
   listTaskAuditFindings,
   summarizeRetainedLostTaskAuditFindings,
+  summarizeTaskAuditFindings,
 } from "../tasks/task-registry.audit.js";
 import {
   getInspectableTaskAuditSummary,
@@ -41,7 +41,6 @@ import {
 import { summarizeTaskRecords } from "../tasks/task-registry.summary.js";
 import type { TaskNotifyPolicy, TaskRecord } from "../tasks/task-registry.types.js";
 import {
-  buildTaskSystemAuditJsonPayload,
   buildTaskSystemAuditFindings,
   type TaskSystemAuditCode,
   type TaskSystemAuditFinding,
@@ -129,36 +128,17 @@ type SessionRegistryMaintenanceSummary = {
   stores: SessionRegistryMaintenanceStoreSummary[];
 };
 
-function resolveExplicitCronSessionSegment(sessionKey: string | undefined): string | undefined {
-  const match = /^(?:agent:[^:]+:)?cron:([^:]+)$/u.exec(sessionKey?.trim() ?? "");
-  return match?.[1]?.toLowerCase();
-}
-
-function readRunningCronJobIds(): { ids: Set<string>; count: number } {
+function readRunningCronJobIds(): Set<string> {
   try {
     const cronStorePath = resolveCronJobsStorePath(getRuntimeConfig().cron?.store);
-    const runningJobs = loadCronJobsStoreSync(cronStorePath).jobs.filter(
-      (job) => typeof job.state?.runningAtMs === "number",
+    return new Set(
+      loadCronJobsStoreSync(cronStorePath)
+        .jobs.filter((job) => typeof job.state?.runningAtMs === "number")
+        // Cron session keys are matched case-insensitively against job ids.
+        .map((job) => job.id.toLowerCase()),
     );
-    return {
-      // A running job may have been retargeted after its session was created. Keep both historical
-      // shapes; the registry has no producer metadata, so retaining an ambiguous alias is safer
-      // than pruning a live transcript.
-      ids: new Set(
-        runningJobs.flatMap((job) => [
-          job.id.toLowerCase(),
-          normalizeCronLaneSegment(job.id, "job"),
-          ...(job.sessionTarget !== "main" && job.sessionKey
-            ? [resolveExplicitCronSessionSegment(job.sessionKey)].filter(
-                (segment): segment is string => segment !== undefined,
-              )
-            : []),
-        ]),
-      ),
-      count: runningJobs.length,
-    };
   } catch {
-    return { ids: new Set(), count: 0 };
+    return new Set();
   }
 }
 
@@ -166,13 +146,13 @@ async function runSessionRegistryMaintenance(params: {
   apply: boolean;
 }): Promise<SessionRegistryMaintenanceSummary> {
   const cfg = getRuntimeConfig();
-  const runningCronJobs = readRunningCronJobIds();
+  const runningCronJobIds = readRunningCronJobIds();
   const stores: SessionRegistryMaintenanceStoreSummary[] = [];
   for (const target of resolveAllAgentSessionStoreTargetsSync(cfg)) {
     const result = await runSessionRegistryMaintenanceForStore({
       apply: params.apply,
       retentionMs: SESSION_REGISTRY_RETENTION_MS,
-      runningCronJobIds: runningCronJobs.ids,
+      runningCronJobIds,
       storePath: target.storePath,
     });
     stores.push({
@@ -186,7 +166,7 @@ async function runSessionRegistryMaintenance(params: {
   }
   return {
     retentionMs: SESSION_REGISTRY_RETENTION_MS,
-    runningCronJobs: runningCronJobs.count,
+    runningCronJobs: runningCronJobIds.size,
     pruned: stores.reduce((total, store) => total + store.pruned, 0),
     stores,
   };
@@ -519,22 +499,37 @@ export async function tasksAuditCommand(
   configureTaskMaintenanceFromConfig();
   const severityFilter = opts.severity?.trim() as TaskSystemAuditSeverity | undefined;
   const codeFilter = opts.code?.trim() as TaskSystemAuditCode | undefined;
-  const auditResult = toSystemAuditFindings({
+  const { allFindings, filteredFindings, taskFindings, summary } = toSystemAuditFindings({
     severityFilter,
     codeFilter,
   });
-  const { filteredFindings, summary } = auditResult;
   const limit = typeof opts.limit === "number" && opts.limit > 0 ? opts.limit : undefined;
   const displayed = limit ? filteredFindings.slice(0, limit) : filteredFindings;
 
   if (opts.json) {
+    const legacySummary = summarizeTaskAuditFindings(taskFindings);
     runtime.log(
       JSON.stringify(
-        buildTaskSystemAuditJsonPayload(auditResult, {
-          severityFilter,
-          codeFilter,
-          limit: opts.limit,
-        }),
+        {
+          count: allFindings.length,
+          filteredCount: filteredFindings.length,
+          displayed: displayed.length,
+          filters: {
+            severity: severityFilter ?? null,
+            code: codeFilter ?? null,
+            limit: limit ?? null,
+          },
+          summary: {
+            ...legacySummary,
+            taskFlows: summary.taskFlows,
+            combined: {
+              total: summary.total,
+              errors: summary.errors,
+              warnings: summary.warnings,
+            },
+          },
+          findings: displayed,
+        },
         null,
         2,
       ),

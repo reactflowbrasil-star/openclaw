@@ -3,12 +3,7 @@ import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/st
 import { resolveAgentDir, resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { renderExecTargetLabel } from "../../agents/bash-tools.exec-runtime.js";
 import { resolveExecDefaults } from "../../agents/exec-defaults.js";
-import {
-  formatFastModeCommandOptions,
-  formatFastModeCurrentStatus,
-  formatFastModeValue,
-  resolveFastModeState,
-} from "../../agents/fast-mode.js";
+import { resolveFastModeState } from "../../agents/fast-mode.js";
 import { resolveSandboxRuntimeStatus } from "../../agents/sandbox.js";
 import { replaceSessionEntry } from "../../config/sessions/session-accessor.js";
 import { triggerSessionPatchHook } from "../../gateway/session-patch-hooks.js";
@@ -157,8 +152,8 @@ export async function handleDirectiveOnly(
   });
   const effectiveFastMode =
     directives.fastMode ??
-    (directives.clearFastMode ? fastModeState.mode : currentFastMode) ??
-    fastModeState.mode;
+    (directives.clearFastMode ? fastModeState.enabled : currentFastMode) ??
+    fastModeState.enabled;
   const effectiveFastModeSource =
     directives.fastMode !== undefined ? "session" : fastModeState.source;
 
@@ -208,25 +203,21 @@ export async function handleDirectiveOnly(
       !directives.rawFastMode ||
       normalizeLowercaseStringOrEmpty(directives.rawFastMode) === "status"
     ) {
-      const statusText = formatFastModeCurrentStatus({
-        mode: effectiveFastMode,
-        source: effectiveFastModeSource,
-        fastAutoOnSeconds: fastModeState.fastAutoOnSeconds,
-      });
-      if (normalizeLowercaseStringOrEmpty(directives.rawFastMode) === "status") {
-        return { text: statusText };
-      }
+      const sourceSuffix =
+        effectiveFastModeSource === "config"
+          ? " (config)"
+          : effectiveFastModeSource === "default"
+            ? " (default)"
+            : "";
       return {
         text: withOptions(
-          statusText,
-          formatFastModeCommandOptions({
-            fastAutoOnSeconds: fastModeState.fastAutoOnSeconds,
-          }),
+          `Current fast mode: ${effectiveFastMode ? "on" : "off"}${sourceSuffix}.`,
+          "status, on, off, default",
         ),
       };
     }
     return {
-      text: `Unrecognized fast mode "${directives.rawFastMode}". Valid levels: on, off, auto, default, status.`,
+      text: `Unrecognized fast mode "${directives.rawFastMode}". Valid levels: status, on, off, default.`,
     };
   }
   if (directives.hasReasoningDirective && !directives.reasoningLevel) {
@@ -391,7 +382,7 @@ export async function handleDirectiveOnly(
     (directives.hasFastDirective &&
       directives.fastMode !== undefined &&
       directives.fastMode !== currentFastMode) ||
-    (directives.clearFastMode && currentFastMode !== fastModeState.mode);
+    (directives.clearFastMode && currentFastMode !== fastModeState.enabled);
   let reasoningChanged =
     directives.hasReasoningDirective && directives.reasoningLevel !== undefined;
   if (shouldPersistSessionEntry) {
@@ -548,11 +539,9 @@ export async function handleDirectiveOnly(
     parts.push(formatDirectiveAck("Fast mode reset to default."));
   } else if (directives.hasFastDirective && directives.fastMode !== undefined) {
     parts.push(
-      directives.fastMode === "auto"
-        ? formatDirectiveAck("Fast mode set to auto.")
-        : directives.fastMode
-          ? formatDirectiveAck("Fast mode enabled.")
-          : formatDirectiveAck("Fast mode disabled."),
+      directives.fastMode
+        ? formatDirectiveAck("Fast mode enabled.")
+        : formatDirectiveAck("Fast mode disabled."),
     );
   }
   if (directives.hasVerboseDirective && directives.verboseLevel) {
@@ -664,14 +653,10 @@ export async function handleDirectiveOnly(
     parts.push(formatDirectiveAck(`Queue drop set to ${directives.dropPolicy}.`));
   }
   if (fastModeChanged) {
-    const nextFastMode = directives.clearFastMode ? fastModeState.mode : sessionEntry.fastMode;
-    const nextFastModeText =
-      nextFastMode === "auto"
-        ? "Fast mode set to auto."
-        : `Fast mode ${nextFastMode ? "enabled" : "disabled"}.`;
-    enqueueSystemEvent(nextFastModeText, {
+    const nextFastMode = directives.clearFastMode ? fastModeState.enabled : sessionEntry.fastMode;
+    enqueueSystemEvent(`Fast mode ${nextFastMode ? "enabled" : "disabled"}.`, {
       sessionKey,
-      contextKey: `fast:${formatFastModeValue(nextFastMode)}`,
+      contextKey: `fast:${nextFastMode ? "on" : "off"}`,
     });
   }
   const ack = parts.join(" ").trim();

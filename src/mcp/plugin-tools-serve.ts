@@ -42,7 +42,7 @@ function resolvePluginToolPolicy(config: OpenClawConfig): {
 
 function resolveTools(config: OpenClawConfig): AnyAgentTool[] {
   const pluginToolPolicy = resolvePluginToolPolicy(config);
-  const runtimeRegistry = ensureStandalonePluginToolRegistryLoaded({
+  ensureStandalonePluginToolRegistryLoaded({
     context: { config },
     ...pluginToolPolicy,
   });
@@ -50,7 +50,6 @@ function resolveTools(config: OpenClawConfig): AnyAgentTool[] {
     context: { config },
     ...pluginToolPolicy,
     suppressNameConflicts: true,
-    runtimeRegistry,
   });
 }
 

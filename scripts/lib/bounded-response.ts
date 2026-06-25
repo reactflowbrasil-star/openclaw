@@ -23,7 +23,7 @@ function parseContentLengthHeader(headers: Headers): number | undefined {
     return undefined;
   }
   const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) ? parsed : Number.POSITIVE_INFINITY;
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
 async function readResponseChunk(

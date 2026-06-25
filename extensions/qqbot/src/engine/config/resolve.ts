@@ -146,11 +146,8 @@ export function resolveAccountBase(
   let appId;
 
   if (resolvedAccountId === DEFAULT_ACCOUNT_ID) {
-    accountConfig = normalizeAccountConfig({
-      ...asRecord(qqbot),
-      ...asRecord(qqbot?.accounts?.[DEFAULT_ACCOUNT_ID]),
-    });
-    appId = normalizeAppId(accountConfig.appId);
+    accountConfig = normalizeAccountConfig(asRecord(qqbot));
+    appId = normalizeAppId(qqbot?.appId);
   } else {
     const account = qqbot?.accounts?.[resolvedAccountId];
     accountConfig = normalizeAccountConfig(asRecord(account));

@@ -2,10 +2,11 @@
 import os from "node:os";
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 import { runCommandWithTimeout } from "../process/exec.js";
+import { isErrno } from "./errors.js";
 import { parseStrictPositiveInteger } from "./parse-finite-number.js";
 import { buildPortHints } from "./ports-format.js";
 import { resolveLsofCommand } from "./ports-lsof.js";
-import { probePortUsage } from "./ports-probe.js";
+import { tryListenOnPort } from "./ports-probe.js";
 import type {
   PortConnection,
   PortConnectionDirection,
@@ -14,11 +15,6 @@ import type {
   PortUsage,
   PortUsageStatus,
 } from "./ports-types.js";
-import {
-  getWindowsPowerShellExePath,
-  getWindowsSystem32ExePath,
-  getWindowsWmicExePath,
-} from "./windows-install-roots.js";
 
 type CommandResult = {
   stdout: string;
@@ -499,13 +495,7 @@ function parseNetstatConnections(output: string, port: number): PortConnection[]
 }
 
 async function resolveWindowsImageName(pid: number): Promise<string | undefined> {
-  const res = await runCommandSafe([
-    getWindowsSystem32ExePath("tasklist.exe"),
-    "/FI",
-    `PID eq ${pid}`,
-    "/FO",
-    "LIST",
-  ]);
+  const res = await runCommandSafe(["tasklist", "/FI", `PID eq ${pid}`, "/FO", "LIST"]);
   if (res.code !== 0) {
     return undefined;
   }
@@ -522,7 +512,7 @@ async function resolveWindowsImageName(pid: number): Promise<string | undefined>
 
 async function resolveWindowsCommandLine(pid: number): Promise<string | undefined> {
   const powershell = await runCommandSafe([
-    getWindowsPowerShellExePath(),
+    "powershell",
     "-NoProfile",
     "-Command",
     `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" | Select-Object -ExpandProperty CommandLine)`,
@@ -535,7 +525,7 @@ async function resolveWindowsCommandLine(pid: number): Promise<string | undefine
   }
 
   const wmic = await runCommandSafe([
-    getWindowsWmicExePath(),
+    "wmic",
     "process",
     "where",
     `ProcessId=${pid}`,
@@ -557,12 +547,11 @@ async function resolveWindowsCommandLine(pid: number): Promise<string | undefine
   return undefined;
 }
 
-async function readWindowsNetstatEntries<T extends PortListener>(
+async function readWindowsListeners(
   port: number,
-  parse: (output: string, port: number) => T[],
-): Promise<{ entries: T[]; detail?: string; errors: string[] }> {
+): Promise<{ listeners: PortListener[]; detail?: string; errors: string[] }> {
   const errors: string[] = [];
-  const res = await runCommandSafe([getWindowsSystem32ExePath("netstat.exe"), "-ano", "-p", "tcp"]);
+  const res = await runCommandSafe(["netstat", "-ano", "-p", "tcp"]);
   if (res.code !== 0) {
     if (res.error) {
       errors.push(res.error);
@@ -571,42 +560,93 @@ async function readWindowsNetstatEntries<T extends PortListener>(
     if (detail) {
       errors.push(detail);
     }
-    return { entries: [], errors };
+    return { listeners: [], errors };
   }
-
-  const entries = parse(res.stdout, port);
+  const listeners = parseNetstatListeners(res.stdout, port);
   await Promise.all(
-    entries.map(async (entry) => {
-      if (!entry.pid) {
+    listeners.map(async (listener) => {
+      if (!listener.pid) {
         return;
       }
       const [imageName, commandLine] = await Promise.all([
-        resolveWindowsImageName(entry.pid),
-        resolveWindowsCommandLine(entry.pid),
+        resolveWindowsImageName(listener.pid),
+        resolveWindowsCommandLine(listener.pid),
       ]);
       if (imageName) {
-        entry.command = imageName;
+        listener.command = imageName;
       }
       if (commandLine) {
-        entry.commandLine = commandLine;
+        listener.commandLine = commandLine;
       }
     }),
   );
-  return { entries, detail: res.stdout.trim() || undefined, errors };
-}
-
-async function readWindowsListeners(
-  port: number,
-): Promise<{ listeners: PortListener[]; detail?: string; errors: string[] }> {
-  const result = await readWindowsNetstatEntries(port, parseNetstatListeners);
-  return { listeners: result.entries, detail: result.detail, errors: result.errors };
+  return { listeners, detail: res.stdout.trim() || undefined, errors };
 }
 
 async function readWindowsEstablishedConnections(
   port: number,
 ): Promise<{ connections: PortConnection[]; detail?: string; errors: string[] }> {
-  const result = await readWindowsNetstatEntries(port, parseNetstatConnections);
-  return { connections: result.entries, detail: result.detail, errors: result.errors };
+  const errors: string[] = [];
+  const res = await runCommandSafe(["netstat", "-ano", "-p", "tcp"]);
+  if (res.code !== 0) {
+    if (res.error) {
+      errors.push(res.error);
+    }
+    const detail = [res.stderr.trim(), res.stdout.trim()].filter(Boolean).join("\n");
+    if (detail) {
+      errors.push(detail);
+    }
+    return { connections: [], errors };
+  }
+  const connections = parseNetstatConnections(res.stdout, port);
+  await Promise.all(
+    connections.map(async (connection) => {
+      if (!connection.pid) {
+        return;
+      }
+      const [imageName, commandLine] = await Promise.all([
+        resolveWindowsImageName(connection.pid),
+        resolveWindowsCommandLine(connection.pid),
+      ]);
+      if (imageName) {
+        connection.command = imageName;
+      }
+      if (commandLine) {
+        connection.commandLine = commandLine;
+      }
+    }),
+  );
+  return { connections, detail: res.stdout.trim() || undefined, errors };
+}
+
+async function tryListenOnHost(port: number, host: string): Promise<PortUsageStatus | "skip"> {
+  try {
+    await tryListenOnPort({ port, host, exclusive: true });
+    return "free";
+  } catch (err) {
+    if (isErrno(err) && err.code === "EADDRINUSE") {
+      return "busy";
+    }
+    if (isErrno(err) && (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT")) {
+      return "skip";
+    }
+    return "unknown";
+  }
+}
+
+async function checkPortInUse(port: number): Promise<PortUsageStatus> {
+  const hosts = ["127.0.0.1", "0.0.0.0", "::1", "::"];
+  let sawUnknown = false;
+  for (const host of hosts) {
+    const result = await tryListenOnHost(port, host);
+    if (result === "busy") {
+      return "busy";
+    }
+    if (result === "unknown") {
+      sawUnknown = true;
+    }
+  }
+  return sawUnknown ? "unknown" : "free";
 }
 
 export async function inspectPortUsage(port: number): Promise<PortUsage> {
@@ -617,7 +657,7 @@ export async function inspectPortUsage(port: number): Promise<PortUsage> {
   let listeners = result.listeners;
   let status: PortUsageStatus = listeners.length > 0 ? "busy" : "unknown";
   if (listeners.length === 0) {
-    status = await probePortUsage(port);
+    status = await checkPortInUse(port);
   }
   if (status !== "busy") {
     listeners = [];

@@ -171,7 +171,7 @@ export class SqliteBackedMatrixSyncStore extends MemoryStore {
 
   constructor(private readonly storageRootDir: string) {
     super();
-    this.stateKey = SYNC_CACHE_STATE_KEY;
+    this.stateKey = resolveSyncCacheStateKey(storageRootDir);
 
     let restoredSavedSync: ISyncData | null = null;
     let restoredClientOptions: IStoredClientOpts | undefined;
@@ -426,6 +426,10 @@ function openMatrixSyncCacheStore(
   );
 }
 
+function resolveSyncCacheStateKey(_storageRootDir: string): string {
+  return SYNC_CACHE_STATE_KEY;
+}
+
 function metaKey(stateKey: string): string {
   return `${stateKey}:meta`;
 }
@@ -553,7 +557,7 @@ export async function hasMatrixSyncCacheStateInStore(params: {
   storageRootDir: string;
   store: Pick<PluginStateKeyedStore<MatrixSyncCacheRecord>, "lookup">;
 }): Promise<boolean> {
-  const stateKey = SYNC_CACHE_STATE_KEY;
+  const stateKey = resolveSyncCacheStateKey(params.storageRootDir);
   const meta = await params.store.lookup(metaKey(stateKey));
   if (!isSyncCacheMeta(meta) || meta.chunkCount <= 0) {
     return false;
@@ -582,7 +586,7 @@ export async function writeMatrixSyncCacheStateToStore(params: {
   payload: PersistedMatrixSyncStore;
   store: MatrixSyncCacheAsyncStore;
 }): Promise<void> {
-  const stateKey = SYNC_CACHE_STATE_KEY;
+  const stateKey = resolveSyncCacheStateKey(params.storageRootDir);
   const rows = buildSyncCacheRows(stateKey, params.payload);
   for (const row of rows.chunks) {
     await params.store.register(row.key, row.value);

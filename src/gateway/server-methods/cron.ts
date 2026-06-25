@@ -27,17 +27,14 @@ import { isInvalidCronSessionTargetIdError } from "../../cron/session-target.js"
 import type { CronDelivery, CronJob, CronJobCreate, CronJobPatch } from "../../cron/types.js";
 import { validateScheduleTimestamp } from "../../cron/validate-timestamp.js";
 import { formatErrorMessage } from "../../infra/errors.js";
-import { listConfiguredMessageChannels } from "../../infra/outbound/channel-selection.js";
 import {
   resolveTargetPrefixedChannel,
   validateTargetProviderPrefix,
 } from "../../infra/outbound/channel-target-prefix.js";
+import { listConfiguredAnnounceChannelIdsForConfig } from "../../plugins/channel-plugin-ids.js";
 import { isSubagentSessionKey } from "../../routing/session-key.js";
 import { parseAgentSessionKey } from "../../sessions/session-key-utils.js";
-import {
-  isDeliverableMessageChannel,
-  normalizeMessageChannel,
-} from "../../utils/message-channel.js";
+import { normalizeMessageChannel } from "../../utils/message-channel.js";
 import type { GatewayRequestHandlers, RespondFn } from "./types.js";
 
 type CronJobIdParams = { id?: string; jobId?: string };
@@ -66,27 +63,14 @@ function compactCronListJob(job: CronJob) {
   };
 }
 
-async function listConfiguredAnnounceChannelIds(cfg: OpenClawConfig): Promise<string[]> {
-  return await listConfiguredMessageChannels(cfg);
-}
-
-function hasExplicitChannelConfigEntry(cfg: OpenClawConfig): boolean {
-  const channels = cfg.channels;
-  if (!channels || typeof channels !== "object" || Array.isArray(channels)) {
-    return false;
-  }
-  return Object.entries(channels).some(([channelId, entry]) => {
-    if (channelId === "defaults" || channelId === "modelByChannel") {
-      return false;
-    }
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      return false;
-    }
-    return Object.keys(entry).length > 0;
+function listConfiguredAnnounceChannelIds(cfg: OpenClawConfig): string[] {
+  return listConfiguredAnnounceChannelIdsForConfig({
+    config: cfg,
+    env: process.env,
   });
 }
 
-async function assertConfiguredAnnounceChannel(params: {
+function assertConfiguredAnnounceChannel(params: {
   cfg: OpenClawConfig;
   channel?: string;
   field: "delivery.channel" | "delivery.failureDestination.channel";
@@ -97,7 +81,7 @@ async function assertConfiguredAnnounceChannel(params: {
     return;
   }
 
-  const configuredChannels = (await listConfiguredAnnounceChannelIds(params.cfg)).toSorted();
+  const configuredChannels = listConfiguredAnnounceChannelIds(params.cfg).toSorted();
   const normalizedChannel = normalizeMessageChannel(params.channel);
   if (!normalizedChannel) {
     if (configuredChannels.length <= 1) {
@@ -109,13 +93,7 @@ async function assertConfiguredAnnounceChannel(params: {
   }
 
   if (configuredChannels.length === 0) {
-    if (!hasExplicitChannelConfigEntry(params.cfg)) {
-      if (!isDeliverableMessageChannel(normalizedChannel)) {
-        throw new Error(`${params.field} is not a known channel: ${normalizedChannel}`);
-      }
-      return;
-    }
-    throw new Error(`${params.field} is not configured: ${normalizedChannel}`);
+    return;
   }
 
   if (configuredChannels.includes(normalizedChannel)) {
@@ -154,17 +132,14 @@ function assertCompatibleAnnounceTarget(params: {
   }
 }
 
-async function assertValidCronAnnounceDelivery(params: {
-  cfg: OpenClawConfig;
-  delivery?: CronDelivery;
-}) {
+function assertValidCronAnnounceDelivery(params: { cfg: OpenClawConfig; delivery?: CronDelivery }) {
   if (params.delivery && (params.delivery.mode ?? "announce") === "announce") {
     assertCompatibleAnnounceTarget({
       channel: params.delivery.channel,
       to: params.delivery.to,
       field: "delivery.channel",
     });
-    await assertConfiguredAnnounceChannel({
+    assertConfiguredAnnounceChannel({
       cfg: params.cfg,
       channel: resolveAnnounceValidationChannel({
         channel: params.delivery.channel,
@@ -189,7 +164,7 @@ async function assertValidCronAnnounceDelivery(params: {
       to: failureDestination.to,
       field: "delivery.failureDestination.channel",
     });
-    await assertConfiguredAnnounceChannel({
+    assertConfiguredAnnounceChannel({
       cfg: params.cfg,
       channel: resolveAnnounceValidationChannel({
         channel: failureDestination.channel,
@@ -200,14 +175,14 @@ async function assertValidCronAnnounceDelivery(params: {
   }
 }
 
-async function assertValidCronCreateDelivery(cfg: OpenClawConfig, jobCreate: CronJobCreate) {
-  await assertValidCronAnnounceDelivery({
+function assertValidCronCreateDelivery(cfg: OpenClawConfig, jobCreate: CronJobCreate) {
+  assertValidCronAnnounceDelivery({
     cfg,
     delivery: jobCreate.delivery,
   });
 }
 
-async function assertValidCronUpdatePatch(params: {
+function assertValidCronUpdatePatch(params: {
   cfg: OpenClawConfig;
   defaultAgentId?: string;
   currentJob: CronJob;
@@ -229,7 +204,7 @@ async function assertValidCronUpdatePatch(params: {
       resolveTargetPrefixedChannel(nextJob.delivery.to) === undefined
         ? { ...nextJob.delivery, channel: "last" as const }
         : nextJob.delivery;
-    await assertValidCronAnnounceDelivery({
+    assertValidCronAnnounceDelivery({
       cfg: params.cfg,
       delivery,
     });
@@ -484,7 +459,7 @@ export const cronHandlers: GatewayRequestHandlers = {
       return;
     }
     try {
-      await assertValidCronCreateDelivery(cfg, jobCreate);
+      assertValidCronCreateDelivery(cfg, jobCreate);
     } catch (err) {
       respond(
         false,
@@ -589,7 +564,7 @@ export const cronHandlers: GatewayRequestHandlers = {
       }
     }
     try {
-      await assertValidCronUpdatePatch({
+      assertValidCronUpdatePatch({
         cfg,
         defaultAgentId: context.cron.getDefaultAgentId(),
         currentJob,

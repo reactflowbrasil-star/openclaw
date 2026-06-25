@@ -367,13 +367,11 @@ export function renderTestEnvMutationReport(
 }
 
 function parseArgs(argv: string[]): {
-  help: boolean;
   includeAllowed: boolean;
   json: boolean;
   limit: number;
   repoRoot: string;
 } {
-  let help = false;
   let includeAllowed = false;
   let json = false;
   let limit = 120;
@@ -382,10 +380,6 @@ function parseArgs(argv: string[]): {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--") {
-      continue;
-    }
-    if (arg === "--help" || arg === "-h") {
-      help = true;
       continue;
     }
     if (arg === "--include-allowed") {
@@ -397,13 +391,17 @@ function parseArgs(argv: string[]): {
       continue;
     }
     if (arg === "--limit") {
-      limit = readNonNegativeIntArg(argv[index + 1]);
+      const value = Number(argv[index + 1]);
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error("--limit expects a non-negative integer");
+      }
+      limit = value;
       index += 1;
       continue;
     }
     if (arg === "--repo-root") {
       const value = argv[index + 1];
-      if (!value || value.startsWith("-")) {
+      if (!value || value.startsWith("--")) {
         throw new Error("--repo-root expects a path");
       }
       repoRoot = value;
@@ -413,42 +411,11 @@ function parseArgs(argv: string[]): {
     throw new Error(`Unknown argument: ${arg}`);
   }
 
-  return { help, includeAllowed, json, limit, repoRoot };
-}
-
-function readNonNegativeIntArg(raw: string | undefined): number {
-  if (!raw || raw.startsWith("--") || !/^\d+$/u.test(raw)) {
-    throw new Error("--limit expects a non-negative integer");
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value)) {
-    throw new Error("--limit expects a non-negative integer");
-  }
-  return value;
-}
-
-function printHelp(): void {
-  process.stdout.write(`OpenClaw test env mutation report
-
-Usage:
-  pnpm test:env-mutations:report [options]
-
-Options:
-  --include-allowed    Include allowed harness findings in text output
-  --json               Print the full JSON report
-  --limit <n>          Maximum text findings to print; use 0 for all (default: 120)
-  --repo-root <path>   Repository root to scan (default: current working directory)
-  --help, -h           Show this help message
-`);
+  return { includeAllowed, json, limit, repoRoot };
 }
 
 export function main(argv = process.argv.slice(2)): number {
   const args = parseArgs(argv);
-  if (args.help) {
-    printHelp();
-    return 0;
-  }
-
   const report = collectTestEnvMutationReport({ repoRoot: args.repoRoot });
   if (args.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

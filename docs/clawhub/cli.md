@@ -23,9 +23,9 @@ OpenClaw agent or Gateway.
 
 ```bash
 openclaw skills search "calendar"
-openclaw skills install @owner/<slug>
-openclaw skills update @owner/<slug>
-openclaw skills verify @owner/<slug>
+openclaw skills install <slug>
+openclaw skills update <slug>
+openclaw skills verify <slug>
 
 openclaw plugins search "calendar"
 openclaw plugins install clawhub:<package>

@@ -1,12 +1,13 @@
 {
   "name": "@openclaw/clickclack",
-  "version": "2026.6.10",
+  "version": "2026.6.8",
+  "private": true,
   "description": "OpenClaw ClickClack channel plugin",
   "type": "module",
   "exports": {
-    ".": "./dist/index.js",
-    "./api.js": "./dist/api.js",
-    "./runtime-api.js": "./dist/runtime-api.js"
+    ".": "./index.ts",
+    "./api.js": "./api.ts",
+    "./runtime-api.js": "./runtime-api.ts"
   },
   "dependencies": {
     "ws": "8.21.0",
@@ -17,7 +18,7 @@
     "openclaw": "2026.5.28"
   },
   "peerDependencies": {
-    "openclaw": ">=2026.6.10"
+    "openclaw": ">=2026.6.8"
   },
   "peerDependenciesMeta": {
     "openclaw": {
@@ -44,28 +45,6 @@
         "nativeCommandsAutoEnabled": false,
         "nativeSkillsAutoEnabled": false
       }
-    },
-    "install": {
-      "clawhubSpec": "clawhub:@openclaw/clickclack",
-      "npmSpec": "@openclaw/clickclack",
-      "defaultChoice": "npm",
-      "minHostVersion": ">=2026.6.9",
-      "allowInvalidConfigRecovery": true
-    },
-    "compat": {
-      "pluginApi": ">=2026.6.10"
-    },
-    "build": {
-      "openclawVersion": "2026.6.10",
-      "bundledDist": false
-    },
-    "release": {
-      "publishToClawHub": true,
-      "publishToNpm": true
     }
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/openclaw/openclaw"
   }
 }

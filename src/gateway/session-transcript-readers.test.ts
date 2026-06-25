@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { captureEnv, setTestEnvValue } from "../test-utils/env.js";
 import {
   readLatestRecentSessionUsageFromTranscriptAsync,
   readRecentSessionMessagesWithStats,
@@ -17,17 +16,21 @@ import {
 describe("session transcript reader facade", () => {
   let tempDir: string;
   let storePath: string;
-  let envSnapshot: ReturnType<typeof captureEnv>;
+  let originalStateDir: string | undefined;
 
   beforeEach(() => {
-    envSnapshot = captureEnv(["OPENCLAW_STATE_DIR"]);
+    originalStateDir = process.env.OPENCLAW_STATE_DIR;
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-transcript-readers-"));
     storePath = path.join(tempDir, "sessions.json");
-    setTestEnvValue("OPENCLAW_STATE_DIR", tempDir);
+    process.env.OPENCLAW_STATE_DIR = tempDir;
   });
 
   afterEach(() => {
-    envSnapshot.restore();
+    if (originalStateDir === undefined) {
+      delete process.env.OPENCLAW_STATE_DIR;
+    } else {
+      process.env.OPENCLAW_STATE_DIR = originalStateDir;
+    }
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -38,7 +41,7 @@ describe("session transcript reader facade", () => {
       `${events.map((event) => JSON.stringify(event)).join("\n")}\n`,
       "utf-8",
     );
-    return { sessionId, sessionKey: `agent:main:${sessionId}`, storePath };
+    return { sessionId, storePath };
   }
 
   test("reads active-branch messages and message ids through a scope", async () => {
